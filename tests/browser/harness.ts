@@ -1,7 +1,7 @@
 import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView, keymap, ViewPlugin, Decoration } from '@codemirror/view';
 import { history, undo, redo } from '@codemirror/commands';
-import { MarkdownView, Platform, TFile, TFolder, editorInfoField, editorLivePreviewField, renderMath, finishRenderMath } from './obsidian-stub';
+import { MarkdownRenderer, MarkdownView, Platform, TFile, TFolder, editorInfoField, editorLivePreviewField, renderMath, finishRenderMath } from './obsidian-stub';
 import ReferenceBuoysPlugin from '../../src/main';
 import { ReferenceSuggest } from '../../src/suggest';
 import { renderConversionSettings } from '../../src/ui/conversion-settings';
@@ -133,7 +133,7 @@ async function boot() {
   };
   const suggest = new ReferenceSuggest(plugin);
   window.lab = { plugin, cm, view, source, file, suggest, EditorView, EditorSelection,
-    renderMath, finishRenderMath, highlightMathRow, mathText, app, files, leaf, leaves, emit,
+    renderMath, finishRenderMath, MarkdownRenderer, highlightMathRow, mathText, app, files, leaf, leaves, emit,
     addPane: (path: string) => {
       const otherView = new MarkdownView(); otherView.file = files.get(path)!.file;
       otherView.contentEl = document.body.createDiv({ cls: 'test-other-pane' });

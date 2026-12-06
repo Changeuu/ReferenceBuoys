@@ -77,15 +77,21 @@
 .reflo-preview-footer { padding: 9px 14px; border-top: 1px solid var(--reflo-line); display: flex; justify-content: space-between; align-items: center; gap: 12px; flex: 0 0 auto; }
 .reflo-text-button { appearance: none; background: transparent !important; border: none !important; box-shadow: none !important; padding: 2px 0 !important; height: auto; font-size: 11px; color: var(--text-muted); cursor: pointer; }
 .reflo-text-button:hover { color: var(--text-accent); }
-.reflo-preview-context { border-top: 1px solid var(--reflo-line); padding: 10px 18px; overflow: auto; max-height: 280px; flex: 0 1 auto; font-family: var(--font-text); font-size: 14px; overscroll-behavior: contain; }
+.reflo-preview.has-context { height: var(--reflo-reading-height); }
+.reflo-preview-context {
+  flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  font-family: var(--font-text); font-size: 15px; line-height: var(--line-height-normal, 1.6);
+  scrollbar-gutter: stable; touch-action: pan-x pan-y; overflow-anchor: none;
+}
 .reflo-preview-context[hidden] { display: none; }
-.reflo-context-section { margin: 4px 0 12px; }
-.reflo-context-section:last-child { margin-bottom: 0; }
-.reflo-context-section > div { min-width: 0; overflow-x: auto; padding: 2px 0; }
-.reflo-context-section p { margin: 6px 0; }
-.reflo-context-section mjx-container[display="true"] { margin: .65em 0 !important; }
-.reflo-context-section img { max-width: 100%; max-height: 220px; object-fit: contain; }
-.reflo-context-label { color: var(--text-faint); font: 11px var(--font-interface); }
+.reflo-context-page { display: flow-root; min-width: 0; padding: 6px 18px; overflow-wrap: anywhere; }
+.reflo-context-page > :first-child { margin-top: .35em; }
+.reflo-context-page > :last-child { margin-bottom: .35em; }
+.reflo-context-target { background: color-mix(in srgb, var(--interactive-accent) 5%, transparent); border-inline-start: 2px solid var(--interactive-accent); }
+.reflo-context-target > .reflo-preview-body { min-height: 0; overflow: visible; overscroll-behavior: auto; }
+.reflo-preview-context mjx-container[display="true"] { margin: .65em 0 !important; }
+.reflo-context-page img { max-width: 100%; max-height: 350px; object-fit: contain; }
+.reflo-preview-context.is-grabbing, .reflo-preview-context.is-grabbing * { cursor: grabbing; user-select: none; }
 .reflo-candidate { display: flex; flex-direction: column; align-items: flex-start; width: 100%; height: auto; padding: 12px; margin: 7px 0; gap: 5px; text-align: left; white-space: normal; box-shadow: none; }
 .reflo-candidate span { color: var(--text-muted); font-size: 12px; word-break: break-word; }
 .reflo-empty-icon { color: var(--text-faint); font-size: 28px; margin-bottom: 8px; }
@@ -161,7 +167,7 @@
 .reflo-mobile-preview .reflo-icon-button { width: 44px; height: 44px; }
 .reflo-mobile-preview .reflo-icon-button svg { width: 18px; height: 18px; }
 .reflo-mobile-preview .reflo-preview-body { min-height: 0; padding: 14px 16px; }
-.reflo-mobile-preview .reflo-preview-context { flex: 1 1 auto; min-height: 64px; max-height: 40%; }
+.reflo-mobile-preview .reflo-context-page { padding-inline: 14px; }
 .reflo-mobile-preview .reflo-preview-footer { padding: 2px 12px; gap: 8px; flex-wrap: wrap; }
 .reflo-mobile-preview .reflo-text-button { min-height: 44px; font-size: 12px; }
 .reflo-mobile-jump { min-height: 44px; min-width: 64px; border: 0; box-shadow: none; background: transparent; color: var(--text-accent); font-size: 13px; }
@@ -274,12 +280,12 @@
 .reflo-template-generator > input { width: 100%; margin: 8px 0; }
 .reflo-generator-result { margin: 8px 0; overflow-wrap: anywhere; color: var(--text-muted); font-size: var(--font-ui-small); }
 
-/* Scope to note panes; preview windows keep their own overflow rules. */
+/* Let long formulas pan horizontally while the surrounding note or context scrolls vertically. */
 .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) :is(.math-block, .cm-embed-block.math) {
   min-width: 0;
   max-width: 100%;
 }
-.reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) mjx-container[display="true"] {
+:is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) mjx-container[display="true"] {
   display: block;
   width: 100%;
   max-width: 100%;
@@ -293,16 +299,16 @@
 }
 /* Auto margins center short formulas and become zero when a formula overflows,
    keeping its left edge reachable. MathJax's full-width layout retains the tag. */
-.reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) mjx-container[display="true"] > mjx-math {
+:is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) mjx-container[display="true"] > mjx-math {
   display: block;
   width: max-content;
   margin-inline: auto !important;
 }
-.reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) mjx-container[display="true"] > mjx-math[width="full"] {
+:is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) mjx-container[display="true"] > mjx-math[width="full"] {
   min-width: 100%;
 }
-.reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) mjx-container[display="true"][justify="left"] > mjx-math { margin-left: 0 !important; }
-.reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) mjx-container[display="true"][justify="right"] > mjx-math { margin-right: 0 !important; }
+:is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) mjx-container[display="true"][justify="left"] > mjx-math { margin-left: 0 !important; }
+:is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) mjx-container[display="true"][justify="right"] > mjx-math { margin-right: 0 !important; }
 body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) mjx-container[display="true"]::-webkit-scrollbar { height: 8px; }
 body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) mjx-container[display="true"]::-webkit-scrollbar-track { background: var(--background-secondary); border-radius: 4px; }
 body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) mjx-container[display="true"]::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb-bg, var(--text-faint)); border-radius: 4px; }

@@ -1,8 +1,10 @@
 import { indexHeadingLinks, indexHeadings } from './headings';
-import { displayName, type DocumentIndex, type Reference, type Span, type Target, targetKey, typedKinds } from './model';
+import { displayName, type DocumentIndex, type Reference, type Span, type Target, targetKey, typedKinds, validReferenceNoteName } from './model';
 
 // Shared by the source parser, reading view and return-point summaries.
-export const REFERENCE_PATTERN = /@(?:#?(?:fig|tab|add|def|thm))?\{#?[^{}\r\n]*\}/g;
+// Consume both adjacent groups together. The final guard prevents an incomplete
+// or malformed second/third group from falling back to a valid local token.
+export const REFERENCE_PATTERN = /@(?:#?(?:fig|tab|add|def|thm))?\{[^{}\r\n]*\}(?:\{[^{}\r\n]*\})?(?!\{)/g;
 
 const escaped = (source: string, at: number): boolean => {
   let count = 0;
@@ -66,6 +68,16 @@ function literalRanges(source: string): Span[] {
 }
 
 export function parseReference(raw: string, from = 0): Reference | undefined {
+  const qualified = /^@(fig|tab|add|def|thm)?\{([^{}\r\n]+)\}\{([^{}\r\n]+)\}$/.exec(raw);
+  if (qualified) {
+    const noteName = qualified[2], label = qualified[3].trim();
+    if (!validReferenceNoteName(noteName) || (!qualified[1] && noteName.startsWith('#'))
+      || !label || label.length > 100 || label.startsWith('#')) return;
+    // In two-group syntax the first group is always a filename, even when it
+    // starts with 图/表. Legacy Chinese prefixes apply only to local references.
+    const kind = qualified[1] ? typedKinds[qualified[1] as keyof typeof typedKinds] : 'equation';
+    return { from, to: from + raw.length, kind, label, key: targetKey(kind, label), definition: false, noteName };
+  }
   const match = /^@(#?)(fig|tab|add|def|thm)\{([^{}\r\n]+)\}$|^@\{(#?)([^{}\r\n]+)\}$/.exec(raw);
   if (!match) return;
   const typed = Boolean(match[2]);

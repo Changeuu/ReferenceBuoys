@@ -1,4 +1,4 @@
-import type { Span, Target } from './model';
+import type { Reference, Span, Target } from './model';
 
 export interface HeadingReference extends Span {
   kind: 'heading';
@@ -12,7 +12,7 @@ export interface HeadingTarget extends Omit<Target, 'kind'> {
   level: number;
 }
 export type NavigationTarget = Target | HeadingTarget;
-export type PreviewReference = Pick<Target, 'kind' | 'key' | 'label'> | Pick<HeadingReference, 'kind' | 'key' | 'label' | 'linkpath'>;
+export type PreviewReference = Pick<Reference, 'kind' | 'key' | 'label' | 'noteName'> | Pick<HeadingReference, 'kind' | 'key' | 'label' | 'linkpath'>;
 export const headingKey = (heading: string): string => `heading\u0000${heading}`;
 
 export function parseHeadingLink(raw: string, from = 0): HeadingReference | undefined {
@@ -49,7 +49,7 @@ export function indexHeadings(source: string, excluded: Span[]): HeadingTarget[]
     const setext = !atx && text.trim() && !/^\s*(?:>|[-*+]\s|\d+[.)]\s)/.test(text)
       && /^ {0,3}(=+|-+)[ \t]*\r?$/.exec(lines[line + 1] ?? '');
     const label = atx ? (atx[2] ?? '').replace(/[ \t]+#+[ \t]*$/, '').trim() : setext ? text.trim() : '';
-    const end = from + text.length + (setext ? 1 + lines[line + 1].replace(/\r$/, '').length : 0);
+    const end = setext ? from + lines[line].length + 1 + lines[line + 1].replace(/\r$/, '').length : from + text.length;
     // Inline code is valid in a heading. Only its opening line position must be outside literals.
     if (label && !excluded.some(r => r.from <= from && r.to > from)) {
       result.push({ kind: 'heading', key: headingKey(label), label, heading: label, caption: '',

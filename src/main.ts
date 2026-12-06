@@ -15,7 +15,7 @@ import { HeadingLinks } from './heading-links';
 import type { HeadingReference, NavigationTarget } from './core/headings';
 import { TargetMarker } from './target-marker';
 import { MobileSelectionActions } from './ui/mobile-selection';
-import { FolderReferences, type LocatedTarget } from './folder-references';
+import { numberedReferencePath, type LocatedTarget } from './folder-references';
 import { MobileReferenceInput, modifiedInput } from './mobile-reference-input';
 
 export default class ReferenceBuoysPlugin extends Plugin {
@@ -33,7 +33,6 @@ export default class ReferenceBuoysPlugin extends Plugin {
   private followGeneration = 0;
   private cache = new Map<string, DocumentIndex>();
   private pendingIndexes = new Map<string, Promise<DocumentIndex | undefined>>();
-  private folderReferences = new FolderReferences(path => this.getIndex(path), path => this.siblingPaths(path));
   private referenceElements = new Map<HTMLElement, { ref: Reference; path: string }>();
   private statusGeneration = 0;
   private anchorSources = new Map<string, string>();
@@ -103,7 +102,9 @@ export default class ReferenceBuoysPlugin extends Plugin {
       this.scheduleUI(true); this.refreshPanels();
     }));
     this.registerDomEvent(document, 'keydown', event => { if (event.key === 'Escape') this.previews.hideForNavigation(); });
-    this.registerDomEvent(document, 'scroll', () => this.scheduleUI(), true);
+    this.registerDomEvent(document, 'scroll', event => {
+      if (!(event.target instanceof Element && event.target.closest('.reflo-preview'))) this.scheduleUI();
+    }, true);
     this.registerDomEvent(window, 'resize', () => this.scheduleUI());
     this.addCommand({ id: 'insert-reference', name: '插入引用 @{}', editorCallback: editor => this.insertToken(editor, '@{}', 2) });
     this.addCommand({ id: 'insert-figure-label', name: '插入图片编号标记', editorCallback: editor => this.insertToken(editor, '@#fig{}', 6) });
@@ -216,14 +217,12 @@ export default class ReferenceBuoysPlugin extends Plugin {
     this.pendingIndexes.set(path, pending);
     return pending;
   }
-  private siblingPaths(path: string): string[] {
-    const file = this.app.vault.getAbstractFileByPath(path);
-    return file instanceof TFile ? (file.parent?.children ?? [])
-      .filter((child): child is TFile => child instanceof TFile && child.extension === 'md' && child.path !== path)
-      .map(child => child.path) : [];
+  async referenceTargets(originPath: string, key: string, noteName?: string): Promise<LocatedTarget[]> {
+    const path = numberedReferencePath(originPath, noteName);
+    if (!path) return [];
+    const index = await this.getIndex(path);
+    return (index?.byKey.get(key) ?? []).map(target => ({ path, target }));
   }
-  referenceTargets(path: string, key: string): Promise<LocatedTarget[]> { return this.folderReferences.resolve(path, key); }
-  suggestionTargets(path: string): Promise<LocatedTarget[]> { return this.folderReferences.suggestions(path); }
   private async externalChange(file: TFile): Promise<void> {
     if (this.disposed) return;
     if ([...this.editors].some(([cm, path]) => path === file.path && cm.dom.isConnected)) return;
@@ -265,8 +264,6 @@ export default class ReferenceBuoysPlugin extends Plugin {
 
   bindReference(el: HTMLElement, ref: Reference, path: string, cm?: EditorView): void {
     this.referenceElements.set(el, { ref, path });
-    // A sibling may resolve this number. Avoid a false missing marker while loading.
-    el.classList.remove('is-missing', 'is-ambiguous'); el.removeAttribute('aria-description');
     this.scheduleUI();
     const origin = (): ReferenceOrigin => ({ path: cm?.state.field(editorInfoField, false)?.file?.path
       ?? this.referenceElements.get(el)?.path ?? path, from: ref.from, to: ref.to, cm });
@@ -320,13 +317,13 @@ export default class ReferenceBuoysPlugin extends Plugin {
   }
   private editReference(cm: EditorView, ref: Reference): void {
     this.previews.closeTransient();
-    const opening = cm.state.doc.sliceString(ref.from, ref.to).indexOf('{');
+    const opening = cm.state.doc.sliceString(ref.from, ref.to).lastIndexOf('{');
     cm.dispatch({ selection: { anchor: ref.from + opening + 1, head: ref.to - 1 } }); cm.focus();
   }
   private async followReference(el: HTMLElement, ref: Reference, origin: ReferenceOrigin): Promise<void> {
     const generation = ++this.followGeneration;
     this.previews.closeTransient();
-    const candidates = await this.referenceTargets(origin.path, ref.key);
+    const candidates = await this.referenceTargets(origin.path, ref.key, ref.noteName);
     if (this.disposed || generation !== this.followGeneration || !el.isConnected) return;
     if (origin.cm && origin.cm.state.field(editorInfoField, false)?.file?.path !== origin.path) return;
     if (candidates.length !== 1) { await this.previews.open(el, ref, origin); return; }
@@ -572,24 +569,22 @@ export default class ReferenceBuoysPlugin extends Plugin {
   }
   private async refreshReferenceStatuses(): Promise<void> {
     const generation = ++this.statusGeneration;
-    const groups = new Map<string, Array<{ el: HTMLElement; ref: Reference }>>();
+    const groups = new Map<string | undefined, Array<{ el: HTMLElement; ref: Reference }>>();
     for (const [el, { ref, path }] of this.referenceElements) {
       if (!el.isConnected) { this.referenceElements.delete(el); continue; }
-      const group = groups.get(path) ?? []; group.push({ el, ref }); groups.set(path, group);
+      const destination = numberedReferencePath(path, ref.noteName);
+      const group = groups.get(destination) ?? [];
+      group.push({ el, ref }); groups.set(destination, group);
     }
     await Promise.all([...groups].map(async ([path, group]) => {
       try {
-        const local = await this.getIndex(path);
-        const counts = new Map<string, number>();
-        const targets = group.some(({ ref }) => !local?.byKey.has(ref.key))
-          ? (await this.suggestionTargets(path)).map(item => item.target) : local?.targets ?? [];
-        for (const target of targets) counts.set(target.key, (counts.get(target.key) ?? 0) + 1);
+        const index = path ? await this.getIndex(path) : undefined;
         if (this.disposed || generation !== this.statusGeneration) return;
         for (const { el, ref } of group) {
           if (!el.isConnected) continue;
-          const count = counts.get(ref.key) ?? 0;
+          const count = index?.byKey.get(ref.key)?.length ?? 0;
           el.classList.toggle('is-missing', count === 0); el.classList.toggle('is-ambiguous', count > 1);
-          if (count === 0) el.setAttribute('aria-description', '当前笔记及同文件夹内未找到目标');
+          if (count === 0) el.setAttribute('aria-description', ref.noteName ? `在「${ref.noteName}」中未找到目标` : '当前笔记中未找到目标');
           else if (count > 1) el.setAttribute('aria-description', '存在重复编号');
           else el.removeAttribute('aria-description');
         }
@@ -614,6 +609,7 @@ export default class ReferenceBuoysPlugin extends Plugin {
   }
 
   private async postProcess(el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> {
+    if (el.closest('.reflo-context-page')) return;
     const index = await this.getIndex(ctx.sourcePath);
     if (!index || this.disposed) return;
     this.headingLinks.bindReading(el, ctx, index);
@@ -639,19 +635,16 @@ export default class ReferenceBuoysPlugin extends Plugin {
       let cursor = 0;
       for (const match of text.matchAll(REFERENCE_PATTERN)) {
         const token = parseReference(match[0]); if (!token) continue;
-        const sourceRef = index.references.find(r => r.key === token.key && r.definition === token.definition && r.from >= searchFrom)
-          ?? index.references.find(r => r.key === token.key && r.definition === token.definition);
+        const sameReference = (r: Reference) => r.key === token.key && r.definition === token.definition && r.noteName === token.noteName;
+        const sourceRef = index.references.find(r => r.from >= searchFrom && sameReference(r)) ?? index.references.find(sameReference);
         if (!sourceRef) continue;
         searchFrom = sourceRef.to;
         fragment.append(doc.createTextNode(text.slice(cursor, match.index!)));
         const element = doc.createElement(token.definition ? 'span' : 'button');
-        const count = index.byKey.get(token.key)?.length ?? 0;
-        element.className = token.definition ? 'reflo-caption-label' : `reflo-reference reflo-${token.kind}${count === 0 ? ' is-missing' : count > 1 ? ' is-ambiguous' : ''}`;
+        element.className = token.definition ? 'reflo-caption-label' : `reflo-reference reflo-${token.kind}`;
         element.textContent = token.definition ? displayName(token) : `（${displayName(token)}）`;
         if (!token.definition) {
           element.setAttribute('type', 'button');
-          if (count === 0) element.setAttribute('aria-description', '未找到目标');
-          else if (count > 1) element.setAttribute('aria-description', '存在重复编号');
           this.bindReference(element, sourceRef, ctx.sourcePath);
         }
         fragment.append(element); cursor = match.index! + match[0].length;

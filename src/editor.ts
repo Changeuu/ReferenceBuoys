@@ -29,7 +29,8 @@ class ReferenceWidget extends WidgetType {
   constructor(private host: ReferenceBuoysPlugin, private ref: Reference, private path: string, private status: number) { super(); }
   eq(other: ReferenceWidget): boolean {
     return this.path === other.path && this.ref.from === other.ref.from && this.ref.to === other.ref.to
-      && this.ref.key === other.ref.key && this.ref.definition === other.ref.definition && this.status === other.status;
+      && this.ref.key === other.ref.key && this.ref.noteName === other.ref.noteName
+      && this.ref.definition === other.ref.definition && this.status === other.status;
   }
   toDOM(view: EditorView): HTMLElement {
     const doc = view.dom.ownerDocument;
@@ -67,7 +68,8 @@ function decorations(view: EditorView, host: ReferenceBuoysPlugin): DecorationSe
     if (view.state.selection.ranges.some(s => s.empty
       ? s.head > ref.from && s.head <= ref.to
       : s.from < ref.to && s.to > ref.from)) continue;
-    const status = index.byKey.get(ref.key)?.length ?? 0;
+    // Qualified references receive their status after the named note is read.
+    const status = ref.noteName === undefined ? (index.byKey.get(ref.key)?.length ?? 0) : -1;
     ranges.push(Decoration.replace({ widget: new ReferenceWidget(host, ref, path, status) }).range(ref.from, ref.to));
   }
   return Decoration.set(ranges, true);

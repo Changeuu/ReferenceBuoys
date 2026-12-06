@@ -56,16 +56,18 @@ test('a collapsed preview retains content, context and its scroll position', asy
   const card = page.locator('.reflo-mobile-preview'), body = card.locator('.reflo-preview-body');
   await expect(body.locator('pre')).toContainText('补充说明第 70 行');
   await card.getByRole('button', { name: '展开上下文', exact: true }).tap();
-  await expect(card.locator('.reflo-preview-context')).toBeVisible();
-  expect((await card.locator('.reflo-preview-context').boundingBox())!.height).toBeGreaterThanOrEqual(64);
-  await body.evaluate(el => { el.scrollTop = 360; });
-  const scroll = await body.evaluate(el => el.scrollTop);
+  const context = card.locator('.reflo-preview-context');
+  await expect(context).toBeVisible();
+  await expect(context).not.toHaveAttribute('aria-busy', 'true');
+  expect((await context.boundingBox())!.height).toBeGreaterThanOrEqual(64);
+  await context.evaluate(el => { el.scrollTop += 360; });
+  const scroll = await context.evaluate(el => el.scrollTop);
   expect(scroll).toBeGreaterThan(100);
   await page.locator('.test-header').tap();
   await expect(card).toBeHidden();
   await page.locator('.reflo-mobile-preview-tab').tap();
   await expect(card.locator('.reflo-preview-context')).toBeVisible();
-  expect(await body.evaluate(el => el.scrollTop)).toBe(scroll);
+  expect(await context.evaluate(el => el.scrollTop)).toBe(scroll);
   await card.screenshot({ path: '.qa/mobile-context.png' });
 });
 

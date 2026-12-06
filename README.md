@@ -4,19 +4,21 @@
 
 **Read math-heavy notes without losing your place.**
 
-Reference Buoys makes it easier to write and read reference-heavy notes in Obsidian. Use simple labels like `@{1.13a}` to reference formulas, figures, tables, and other content in your note or neighboring notes in the same folder. On desktop, hover to preview and pin multiple previews for comparison. On Android, tap to open a compact preview that collapses into a small label. Jump to the source and return using stacked markers.
+Reference Buoys makes it easier to write and read reference-heavy notes in Obsidian. Use simple labels like `@{1.13a}` to reference formulas, figures, tables, and other content in your current note. To reference another note in the same folder, name it explicitly: `@{Chapter 2}{2.1}`. On desktop, hover to preview and pin multiple previews for comparison. On Android, tap to open a compact preview that collapses into a small label. Jump to the source and return using stacked markers.
 
 Existing heading links such as `[[#Energy]]` and `[[Mechanics#Energy]]` also support previews and return markers across notes.
 
 Built for **Live Preview**, with manual numbering and support for sublabels such as `1.13a` and `1.13b`.
 
-**Version 0.1.13 · Early release · Windows + Android (experimental) · Obsidian 1.8.0 or later**
+**Version 0.1.17 · Early release · Windows + Android (experimental) · Obsidian 1.8.0 or later**
 
 The plugin interface and bundled example notes currently use Simplified Chinese. This guide includes the Chinese names of commands and controls so you can find them.
 
 ## Installation
 
-Download `reference-buoys-VERSION.zip` from [Releases](https://github.com/Changeuu/ReferenceBuoys/releases). GitHub's automatically generated “Source code” archives do not contain a ready-to-install plugin.
+For the **0.1.17 local build**, use `dist/reference-buoys-0.1.17.zip` or the unpacked kit in `dist/reference-buoys-0.1.17/`. The kit's `reference-buoys` folder is ready to copy into your vault.
+
+For published versions, download `reference-buoys-VERSION.zip` from [Releases](https://github.com/Changeuu/ReferenceBuoys/releases). GitHub's automatically generated “Source code” archives do not contain a ready-to-install plugin.
 
 1. Extract the ZIP and copy its **`reference-buoys` folder** into your vault's `.obsidian/plugins/` directory.
 2. Check that the three plugin files are directly inside that folder:
@@ -53,17 +55,29 @@ Formula, figure, table, and general-content labels are independent: each type ca
 
 ## Numbered references across chapter notes
 
-Keep chapter notes directly in the same folder and use the usual syntax. For example, if `Chapter 2.md` contains `\tag{2.1}`, write `@{2.1}` in `Chapter 3.md`. Figure, table, addon, definition and theorem references work the same way, including `@fig{2.3}` and `@def{2.1}`.
+**One pair of braces means the current note only.** `@{2.1}` and `@fig{2.1}` never fall back to another note, even if the label is missing locally. Their autocomplete suggestions also come only from the current note.
 
-- **The current note takes priority.** Only when it has no target of the same type and label does the plugin look in neighboring Markdown notes.
-- The scope is the **immediate folder only**: no child folders, parent folders or vault-wide numbered-label index.
-- If several neighboring targets share a label, the preview lists their note names and locations for you to choose. It never silently picks the first. Duplicate targets in the current note also require a choice.
-- Desktop hover and mobile tap use the same previews, including full formula groups and context. Images resolve relative to the target note.
+To reference another note directly in the same folder, use **two pairs of braces**: the first names the note, and the second contains the label. For example, if `Chapter 2.md` contains `\tag{2.1}`, write `@{Chapter 2}{2.1}` in `Chapter 3.md`.
+
+| Content | Explicit cross-note reference |
+| --- | --- |
+| Formula | `@{Chapter 2}{2.1}` |
+| Figure | `@fig{Chapter 2}{2.3}` |
+| Table | `@tab{Chapter 2}{2.3}` |
+| Other content | `@add{Chapter 2}{A.1}` |
+| Definition | `@def{Chapter 2}{2.1}` |
+| Theorem | `@thm{Chapter 2}{2.1}` |
+
+- Enter the note's file name, either without the `.md` suffix or with its actual suffix: `@{Chapter 2}{2.1}` and `@{Chapter 2.md}{2.1}` both work for `Chapter 2.md`. Lookup is limited to that named Markdown note in the **immediate folder**; no child folders, parent folders or vault-wide numbered-label search.
+- Explicit references do **not** show cross-note autocomplete candidates or formula thumbnails while you type. Finish the token, then hover on desktop or tap on mobile to preview it.
+- A missing note or label stays unresolved; the plugin does not substitute a matching number from another note or create a new file.
+- Two notes can use the same number: `@{Chapter 1}{A.1}` and `@{Chapter 2}{A.1}` identify their targets separately. Duplicate targets inside the selected note still require a choice.
+- Previews retain full formula groups, context and images resolved relative to the target note. Source markers such as `\tag{2.1}` and `@#fig{2.3}` remain unchanged.
 - A jump to another note opens a **new tab**. Returning activates the original tab and restores its reading position; only the used return marker is removed.
 
-No file name is added to the reference text. For stable references across a book, use distinct chapter labels such as `1.1`, `2.1`, and `3.1`. If you later add a local target with the same type and label, that local target takes priority. Autocomplete includes neighboring targets and their note names, omitting labels already supplied by the current note. Selecting a duplicated label inserts the usual syntax; you still choose the intended target in its preview.
+**Upgrading from 0.1.12 or 0.1.13:** Those versions could resolve a plain `@{2.1}` from a neighboring note automatically. Replace each intentional cross-note reference with `@{Chapter 2}{2.1}` (or the corresponding typed form). Local references need no change. The plugin does not rewrite your notes automatically. If you rename the target note, update its name in explicit reference tokens too.
 
-Copy the example folder intact and open `同文件夹引用/第三章.md` to try formula, figure, table, definition, duplicate-label and return behavior across three chapter notes.
+Copy the example folder intact and open `同文件夹引用/第三章.md` to try local and explicit cross-note references, repeated numbers across notes, and stacked returns. Native heading links such as `[[Chapter 2#Energy]]` use their own syntax and keep their existing behavior.
 
 ## Heading links across notes
 
@@ -75,7 +89,9 @@ Keep your existing Obsidian wikilinks:
 [[Mechanics#Energy|energy discussion]]
 ```
 
-In **Live Preview** and **Reading view**, hover to preview a section, or click to jump and leave a return marker. On mobile, tap to preview, then use **跳转** (Jump) in the panel. The preview includes the heading and its subsections, ending before the next heading at the same or a higher level. Long sections scroll inside the preview; images and embedded content resolve relative to the target note.
+In **Live Preview** and **Reading view**, hover to preview a section, or click to jump and leave a return marker. On mobile, tap to preview, then use **跳转** (Jump) in the panel. The compact preview includes the full heading section and its subsections, ending before the next heading at the same or a higher level. Long sections scroll inside the preview; images and embedded content resolve relative to the target note.
+
+For either `[[#Heading]]` or `[[Note#Heading]]`, click **展开上下文** (Expand context; **上下文** on mobile). **The heading is only the starting position:** scroll upward to the beginning of the note or downward to its end, reading across all section boundaries. Cross-note context comes from the note containing that heading, and its relative images and embeds use that note's path. **收起上下文** (Collapse context) restores the full-section compact preview. The **默认展开上下文** (Expand context by default) setting also applies to heading links.
 
 Cross-note jumps open the destination heading in a **new tab**, keeping the original note, cursor and reading position. This also applies to the preview's jump button. Same-note links stay in the current tab. Returning through a marker activates the original tab; destination tabs remain open.
 
@@ -242,7 +258,7 @@ To compare two formulas, drag the first preview by its **title bar** with the pe
 
 When you select text in the editor, a small toolbar offers **转换引用** (Convert reference) and **设为目标** (Mark target). Conversion only runs when tapped. Marking a definition or theorem still opens a preview for confirmation. Each edit can be undone in one step, and conversion does not explicitly focus the editor. The toolbar disappears when there is no selection. Its × hides it for the current selection; disable **选中文字时显示引用工具** in plugin settings to turn it off entirely. Existing commands remain available in Obsidian's mobile toolbar.
 
-Mobile uses the same mixed-label autocomplete, repeated `{n}` / `{*}` templates and template generator as desktop. Number and template fields disable automatic capitalization and correction. Long formula previews offer **完整公式** (Full formula) and **聚焦引用** (Focus reference). Numbered references to neighboring notes and cross-note heading links both preview on tap and open a new tab when you jump, with a return marker. The preview restore label temporarily hides while the selection toolbar is visible.
+Mobile uses the same local mixed-label autocomplete, repeated `{n}` / `{*}` templates and template generator as desktop. Number and template fields disable automatic capitalization and correction. Long formula previews offer **完整公式** (Full formula) and **聚焦引用** (Focus reference). Explicit numbered references such as `@{Chapter 2}{2.1}` and cross-note heading links both preview on tap and open a new tab when you jump, with a return marker. The preview restore label temporarily hides while the selection toolbar is visible.
 
 Android support has passed browser tests with touch input and phone-sized viewports. **Testing in Obsidian on a physical Android device is still needed.** See `手机端体验.md` in the ZIP's example folder for a short walkthrough.
 
@@ -255,7 +271,7 @@ Android support has passed browser tests with touch input and phone-sized viewpo
 | Click the pin | Keep the preview open alongside other pinned previews |
 | Drag the preview's title bar | Pin and move the window |
 | Drag a pinned window's bottom-right corner | Resize it |
-| Click **展开上下文** (Expand context) | Show complete formulas and text blocks around the target |
+| Click **展开上下文** (Expand context) | Read from the target in a taller preview. Use the wheel, drag the scrollbar, or drag the content vertically to keep reading |
 | Click a reference or the preview's jump button | Jump to the source and leave a return marker |
 | Click a return marker | Restore your reading position and cursor, then remove that marker |
 | Click × beside a marker | Dismiss that marker |
@@ -350,7 +366,7 @@ The ZIP includes `选中转换练习.md` for practicing conversion.
 
 ### Enter references directly
 
-A useful mouse macro is: **type `@{}` → press Left Arrow**. Then enter the label. Autocomplete suggests references in the current note and neighboring notes in the same folder, with formula previews, section names and source note names. Local labels take priority over neighboring labels of the same type.
+A useful mouse macro is: **type `@{}` → press Left Arrow**. Then enter the label. Autocomplete suggests references **only in the current note**, with formula previews and section names. Missing local labels do not trigger a search in other notes. Enter an explicit token such as `@{Chapter 2}{2.1}` to reference another note; explicit tokens have no cross-note autocomplete or thumbnails while typing.
 
 Labels can mix numbers, dots and letters: typing `@{1.}` also finds `1.1.b`, `1.1.52c` and `1.1.Gauss`. Exact label and prefix matches appear before matches in formula content, with natural numeric ordering. All matches remain available by scrolling. Search ignores case, while choosing a candidate preserves its original label and case. Formula thumbnails load as candidates become visible.
 
@@ -387,9 +403,9 @@ Adjust whether context is expanded by default, autocomplete, and conversion temp
 
 ## Scope and testing
 
-The current release targets **Windows desktop and Android (experimental), especially Live Preview**. Numbered references resolve locally first and can fall back to Markdown notes directly in the same folder. Heading wikilinks can name notes elsewhere in the vault. Automatic numbering is not supported. iOS has not been tested.
+The current release targets **Windows desktop and Android (experimental), especially Live Preview**. Plain numbered references and autocomplete are local to the current note. Explicit two-brace references can name a Markdown note directly in the same folder. Heading wikilinks can name notes elsewhere in the vault and remain independent of numbered-reference syntax. Automatic numbering is not supported. iOS has not been tested.
 
-Automated tests cover parsing, context extraction, position tracking, heading section boundaries, cross-note return stacks, selected-reference conversion, template generation, definition/theorem target creation, formula overflow, multi-tag row highlighting, focused equation previews, CodeMirror widgets, and browser interactions. Earlier versions have been tried manually in Obsidian on Windows. The 0.1.13 changes and Android support still need testing in Obsidian. Browser component tests use a simplified Obsidian API stub with real CodeMirror and MathJax, so they do not replace app testing.
+Automated tests cover parsing, context extraction, position tracking, heading section boundaries, cross-note return stacks, selected-reference conversion, template generation, definition/theorem target creation, formula overflow, multi-tag row highlighting, focused equation previews, CodeMirror widgets, and browser interactions. Earlier versions have been tried manually in Obsidian on Windows. The 0.1.17 changes and Android support still need testing in Obsidian. Browser component tests use a simplified Obsidian API stub with real CodeMirror and MathJax, so they do not replace app testing.
 
 Suggested checks when trying the plugin:
 
@@ -403,6 +419,27 @@ Suggested checks when trying the plugin:
 To [report an issue](https://github.com/Changeuu/ReferenceBuoys/issues), include your Obsidian version, theme, a minimal example note, and the steps that trigger the problem. Use sample content that you are comfortable sharing.
 
 ## Changelog
+
+### 0.1.17
+
+- Fix context scrolling getting stuck at the loaded edge when the content is only slightly taller than the preview window.
+- Clarify that a linked heading is the starting position for expanded context: the entire target note remains readable, from beginning to end.
+
+### 0.1.16
+
+- Add continuous context reading to `[[#Heading]]` and `[[Note#Heading]]` previews: start at the linked heading and scroll above or below it in the target note.
+- Keep the compact preview's full section and subsections, and apply the existing default-context setting to heading previews.
+
+### 0.1.15
+
+- Expand a numbered reference to read continuously from the target, including across headings. The preview renders nearby blocks on demand and releases distant ones as you scroll. Collapse the context to return to the compact preview.
+
+### 0.1.14
+
+- Keep plain numbered references and autocomplete strictly within the current note; remove automatic same-folder fallback.
+- Add explicit same-folder references such as `@{Chapter 2}{2.1}` and `@fig{Chapter 2}{2.3}`, with previews, new-tab jumps and return markers.
+- Keep external candidates and formula thumbnails out of typing suggestions for explicit references.
+- Update settings guidance and chapter examples, including migration from the automatic lookup used in 0.1.12–0.1.13. Native heading links retain their existing syntax.
 
 ### 0.1.13
 

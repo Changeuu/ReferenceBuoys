@@ -7,6 +7,8 @@ export interface Reference extends Span {
   label: string;
   key: string;
   definition: boolean;
+  /** Exact filename in the current note's folder, optionally including .md. */
+  noteName?: string;
 }
 export interface Target extends Span {
   kind: TargetKind;
@@ -41,7 +43,14 @@ export function displayName(item: { kind: TargetKind | 'heading'; label: string 
   if (item.kind === 'heading') return item.label;
   return `${kindName[item.kind]} ${item.label}`;
 }
-export function referenceSource(item: Pick<Reference, 'kind' | 'label'>): string {
+export function validReferenceNoteName(name: string): boolean {
+  // This is a filename, never an Obsidian linkpath or a directory. Preserve
+  // internal spaces and case; don't silently turn an invalid name into another.
+  return Boolean(name) && name.length <= 255 && name === name.trim()
+    && name !== '.' && name !== '..' && !/[. ]$/.test(name)
+    && !/[<>:"/\\|?*{}\u0000-\u001f\u007f]/.test(name);
+}
+export function referenceSource(item: Pick<Reference, 'kind' | 'label' | 'noteName'>): string {
   const prefix = Object.entries(typedKinds).find(([, kind]) => kind === item.kind)?.[0] ?? '';
-  return `@${prefix}{${item.label}}`;
+  return `@${prefix}${item.noteName === undefined ? '' : `{${item.noteName}}`}{${item.label}}`;
 }

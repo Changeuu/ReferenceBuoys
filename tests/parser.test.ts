@@ -163,3 +163,57 @@ test('definition and theorem tokens remain literal in excluded material', () => 
   const source = '`@def{1}`\n```md\n@#thm{1}\n```\n<!-- @def{1} -->\n\\@thm{1}\n$$\\text{@def{1}}$$\n@def{real}';
   assert.deepEqual(indexDocument(source).references.map(r => r.label), ['real']);
 });
+
+test('explicit notebook references retain kind, label, note name and whole source span', () => {
+  for (const [prefix, kind] of [['', 'equation'], ['fig', 'figure'], ['tab', 'table'], ['add', 'addon'], ['def', 'definition'], ['thm', 'theorem']] as const) {
+    for (const label of ['1.1.b', '1.1.52c', '1.1.Gauss', 'A B']) {
+      const raw = `@${prefix}{Chapter 2.md}{${label}}`;
+      const ref = parseReference(raw, 12)!;
+      assert.deepEqual(ref, { from: 12, to: 12 + raw.length, kind, label, key: targetKey(kind, label), definition: false, noteName: 'Chapter 2.md' });
+      assert.equal(referenceSource(ref), raw);
+    }
+  }
+  assert.equal(parseReference('@{图表说明}{2.1}')!.kind, 'equation');
+  assert.equal(parseReference('@{第二章}{ 1.1.Gauss }')!.label, '1.1.Gauss');
+});
+
+test('two-group grammar never treats target markers as cross-note definitions', () => {
+  for (const raw of ['@#fig{第二章}{1}', '@#tab{第二章}{1}', '@#add{第二章}{1}', '@#def{第二章}{1}',
+    '@#thm{第二章}{1}', '@{#图第二章}{1}', '@{#表第二章}{1}', '@{#第二章}{1}']) {
+    assert.equal(parseReference(raw), undefined, raw);
+    assert.equal(indexDocument(`![[figure.png]]\n${raw}`).references.length, 0, raw);
+    assert.equal(indexDocument(`![[figure.png]]\n${raw}`).targets.length, 0, raw);
+  }
+  assert.equal(indexDocument('![[figure.png]]\n@#fig{1}\n\n@fig{第二章}{1}').targets.length, 1);
+});
+
+test('invalid or unfinished qualified tokens do not bind their first group locally', () => {
+  for (const raw of ['@{第二章}{', '@{第二章}{1', '@{第二章}{}', '@{第二章}{ }', '@{第二章}{a{b}',
+    '@{第二章}{1}{', '@{第二章}{1}{2}', '@fig{第二章}{', '@fig{第二章}{}',
+    '@{../第二章}{1}', '@{sub/第二章}{1}', '@{sub\\第二章}{1}', '@{.}{1}', '@{..}{1}',
+    '@{第二章}{#1}', '@fig{第二章}{#1}', '@{}{1}']) {
+    assert.equal(parseReference(raw), undefined, raw);
+    assert.equal(indexDocument(raw).references.length, 0, raw);
+    for (const separator of ['', ' ']) {
+      const source = `${raw}${separator}@{next}`;
+      assert.deepEqual(indexDocument(source).references.map(ref => source.slice(ref.from, ref.to)), ['@{next}'], raw);
+    }
+  }
+});
+
+test('adjacent local and qualified references keep distinct complete spans with Windows newlines', () => {
+  const raws = ['@{a}', '@{b}', '@{第二章}{1.1.Gauss}', '@fig{第三章}{1.1.b}', '@tab{c}'];
+  const source = '开始\r\n\r\n' + raws.join('');
+  const refs = indexDocument(source).references;
+  assert.deepEqual(refs.map(ref => source.slice(ref.from, ref.to)), raws);
+  assert.deepEqual(refs.map(ref => ref.noteName), [undefined, undefined, '第二章', '第三章', undefined]);
+  assert.equal(contextExcerpt(source, source.indexOf('@')), '式 a式 b式 1.1.Gauss图 1.1.b表 c');
+});
+
+test('qualified references remain literal in protected, escaped and image-destination text', () => {
+  const source = ['---', 'example: "@{第二章}{1}"', '---', '```md', '@{第二章}{2}', '```',
+    '`@fig{第二章}{3}`', '<!-- @tab{第二章}{4} -->', '\\@add{第二章}{5}',
+    '$\\text{@def{第二章}{6}}$', '![@thm{第二章}{7}](x.png)', '![x](file@{第二章}{8}.png)',
+    '@{第二章}{9}'].join('\n');
+  assert.deepEqual(indexDocument(source).references.map(ref => [ref.noteName, ref.label]), [['第二章', '9']]);
+});

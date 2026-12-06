@@ -1,4 +1,77 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
+
+const sectionParagraphs = (prefix: string, count: number) => Array.from({ length: count }, (_, i) =>
+  `${prefix} ${i + 1}：` + '这一段保留教材里的连续推导，预览阅读时原笔记位置应保持不变。'.repeat(5)).join('\n\n');
+const sectionNote = [
+  '# 教材', '', '## 前一章节', '', '前一章节起点', '', sectionParagraphs('前一章节正文', 24), '',
+  '紧邻目标章节的真实前文', '', '## 目标章节', '', '目标章节开头正文', '',
+  sectionParagraphs('目标章节正文', 16), '', '### 子章节', '', '紧凑预览保留的子章节正文', '',
+  '## 后一章节', '', '后一章节开头正文', '', sectionParagraphs('后一章节正文', 20), '', '后一章节终点', ''
+].join('\n');
+
+async function seedSectionContext(page: Page, remote = false) {
+  await page.evaluate(({ note, remote }) => {
+    const { cm, replace, addFile } = window.lab;
+    if (remote) {
+      addFile('Physics/原子物理学.md', note);
+      replace(0, cm.state.doc.length, '# 来源笔记\n\n参见 [[原子物理学#目标章节|章节上下文]]。\n\n来源正文。');
+    } else replace(0, cm.state.doc.length, '# 来源笔记\n\n参见 [[#目标章节|章节上下文]]。\n\n' + note);
+    cm.dispatch({ selection: { anchor: 0 } }); cm.scrollDOM.scrollTop = 0;
+  }, { note: sectionNote, remote });
+}
+
+async function originState(page: Page) {
+  return page.evaluate(() => ({
+    activePath: window.lab.app.workspace.getActiveFile().path,
+    source: window.lab.cm.state.doc.toString(), cursor: window.lab.cm.state.selection.main.head,
+    scroll: window.lab.cm.scrollDOM.scrollTop,
+    readingScroll: document.querySelector('.test-reading')?.scrollTop,
+    leaves: window.lab.leaves.map((leaf: any) => leaf.view.file.path),
+    buoys: window.lab.plugin.returnPoints().map((point: any) => point.id),
+  }));
+}
+
+async function expectHeadingAnchor(reader: Locator, source: string) {
+  await expect(reader).toBeVisible(); await expect(reader).not.toHaveAttribute('aria-busy', 'true');
+  const target = reader.locator('.reflo-context-target');
+  const offset = source.indexOf('## 目标章节');
+  await expect(target).toHaveAttribute('data-from', String(offset));
+  await expect(target).toHaveAttribute('data-to', String(offset + '## 目标章节'.length));
+  await expect(target).toHaveText('目标章节');
+  await expect(reader.getByRole('heading', { name: '目标章节', exact: true })).toHaveCount(1);
+  await expect(reader.getByText('目标章节开头正文', { exact: true })).toHaveCount(1);
+  // The real preceding paragraph must be visible above the anchored heading,
+  // not merely present somewhere in an offscreen page or the compact section.
+  await expect.poll(() => reader.evaluate(el => {
+    const heading = el.querySelector('.reflo-context-target h2');
+    const previous = [...el.querySelectorAll('p')].find(p => p.textContent === '紧邻目标章节的真实前文');
+    if (!heading || !previous) return false;
+    const view = el.getBoundingClientRect(), h = heading.getBoundingClientRect(), p = previous.getBoundingClientRect();
+    return h.top >= view.top && h.bottom <= view.bottom && p.bottom > view.top && p.top < h.top && p.bottom <= h.top;
+  })).toBe(true);
+}
+
+async function readTo(reader: Locator, text: string, direction: 'before' | 'after') {
+  for (let i = 0; i < 45; i++) {
+    await expect(reader).not.toHaveAttribute('aria-busy', 'true');
+    expect(await reader.locator('.reflo-context-page').count()).toBeLessThanOrEqual(7);
+    expect(await reader.getByRole('heading', { name: '目标章节', exact: true }).count()).toBeLessThanOrEqual(1);
+    if ((await reader.textContent())?.includes(text)) return;
+    const previous = await reader.getAttribute(direction === 'before' ? 'data-context-from' : 'data-context-to');
+    await reader.evaluate((el, direction) => { el.scrollTop = direction === 'before' ? 0 : el.scrollHeight; }, direction);
+    await expect.poll(async () => (await reader.textContent())?.includes(text)
+      || (await reader.getAttribute(direction === 'before' ? 'data-context-from' : 'data-context-to')) !== previous).toBeTruthy();
+  }
+  throw new Error(`Did not read ${direction} to ${text}`);
+}
+
+async function expectCompactSection(popup: Locator) {
+  await expect(popup.locator(':scope > .reflo-preview-body')).toContainText('目标章节开头正文');
+  await expect(popup.locator(':scope > .reflo-preview-body')).toContainText('紧凑预览保留的子章节正文');
+  await expect(popup).not.toContainText('紧邻目标章节的真实前文');
+  await expect(popup).not.toContainText('后一章节开头正文');
+  await expect(popup.locator('.reflo-context-page,.reflo-context-target')).toHaveCount(0);
+}
 
 async function seed(page: any) {
   await page.evaluate(() => {
@@ -26,11 +99,142 @@ test('native Live Preview heading hover uses section bounds and suppresses a sec
   await expect(popup).toContainText('Details body');
   await expect(popup).not.toContainText('Excluded from preview');
   await expect(popup.locator('mjx-container')).toHaveCount(1);
-  await expect(popup.getByRole('button', { name: '展开上下文' })).toBeHidden();
+  await expect(popup.getByRole('button', { name: '展开上下文' })).toBeVisible();
   await expect(popup.locator('.reflo-preview-body')).toHaveAttribute('data-render-path', 'B.md');
   expect(await page.evaluate(() => (window as any).nativeHover)).toBe(0);
   expect(await page.evaluate(() => window.lab.cm.state.doc.toString())).toContain('[[B#Energy|能量章节]]');
   await page.screenshot({ path: '.qa/heading-preview.png' });
+});
+
+test('a local heading expands around its actual heading, reads previous and following sections, then restores compact bounds', async ({ page }) => {
+  test.setTimeout(45000);
+  await seedSectionContext(page);
+  const link = page.locator('.cm-hmd-internal-link').filter({ hasText: '章节上下文' });
+  // Leave a real return buoy in place before reading the preview.
+  await link.click();
+  await expect.poll(() => page.evaluate(() => window.lab.plugin.returnPoints().length)).toBe(1);
+  await page.evaluate(() => {
+    window.lab.cm.dispatch({ selection: { anchor: 0 } }); window.lab.cm.scrollDOM.scrollTop = 0;
+  });
+  const original = await originState(page);
+  await link.hover();
+  const popup = page.locator('.reflo-preview'), reader = popup.locator('.reflo-preview-context');
+  await expectCompactSection(popup);
+  await popup.getByRole('button', { name: '展开上下文', exact: true }).click();
+  await expectHeadingAnchor(reader, original.source);
+  const heading = reader.getByRole('heading', { name: '目标章节', exact: true });
+  const anchoredY = (await heading.boundingBox())!.y;
+  await reader.hover(); await page.mouse.wheel(0, -180);
+  await expect.poll(async () => (await heading.boundingBox())!.y).toBeGreaterThan(anchoredY + 30);
+  await readTo(reader, '前一章节起点', 'before');
+  await expect(reader.getByRole('heading', { name: '前一章节', exact: true })).toHaveCount(1);
+  await readTo(reader, '后一章节终点', 'after');
+  await readTo(reader, '紧邻目标章节的真实前文', 'before');
+  await expect(reader.getByRole('heading', { name: '目标章节', exact: true })).toHaveCount(1);
+  await expect(reader.getByText('目标章节开头正文', { exact: true })).toHaveCount(1);
+  expect(await originState(page)).toEqual(original);
+  await popup.getByRole('button', { name: '收起上下文', exact: true }).click();
+  await expect(reader).toBeHidden(); await expectCompactSection(popup);
+  await popup.getByRole('button', { name: '展开上下文', exact: true }).click();
+  await expectHeadingAnchor(reader, original.source);
+  expect(await originState(page)).toEqual(original);
+  await popup.getByRole('button', { name: '关闭预览', exact: true }).click();
+  await expect(page.locator('.reflo-preview,.reflo-context-page')).toHaveCount(0);
+});
+
+test('Reading view cross-note headings honor default expanded context and preserve their source reading position', async ({ page }) => {
+  test.setTimeout(45000);
+  await seedSectionContext(page, true);
+  await page.evaluate(async () => {
+    window.lab.plugin.settings.showContext = true; await window.lab.plugin.saveSettings();
+    await window.lab.readingLink('Physics/原子物理学.md#目标章节', 2);
+    window.lab.view.getMode = () => 'preview'; window.lab.cm.dom.style.display = 'none';
+    const reading = document.querySelector<HTMLElement>('.test-reading')!;
+    Object.assign(reading.style, { height: '360px', overflow: 'auto' });
+    const before = document.createElement('div'); before.style.height = '100px'; reading.prepend(before);
+    reading.appendChild(document.createElement('div')).style.height = '900px'; reading.scrollTop = 50;
+  });
+  const original = await originState(page);
+  await page.locator('.test-reading .internal-link').hover();
+  const popup = page.locator('.reflo-preview'), reader = popup.locator('.reflo-preview-context');
+  await expect(popup.getByRole('button', { name: '收起上下文', exact: true })).toBeVisible();
+  await expectHeadingAnchor(reader, sectionNote);
+  await expect(reader.locator('.reflo-context-target .reflo-preview-body')).toHaveAttribute('data-render-path', 'Physics/原子物理学.md');
+  expect(await reader.locator('.reflo-context-page').evaluateAll(pages => pages.every(page => page.getAttribute('data-render-path') === 'Physics/原子物理学.md'))).toBe(true);
+  await readTo(reader, '前一章节起点', 'before');
+  await readTo(reader, '后一章节开头正文', 'after');
+  expect(await originState(page)).toEqual(original);
+  await popup.getByRole('button', { name: '收起上下文', exact: true }).click();
+  await expectCompactSection(popup);
+  expect(await originState(page)).toEqual(original);
+  await popup.getByRole('button', { name: '关闭预览', exact: true }).click();
+  await expect(page.locator('.reflo-preview,.reflo-context-page')).toHaveCount(0);
+});
+
+test('a Windows Setext heading at the start of a note keeps its underline out of the first context paragraph', async ({ page }) => {
+  await page.evaluate(() => {
+    window.lab.addFile('Windows.md', '首章\r\n=\r\n\r\n第一段正文');
+    window.lab.replace(0, window.lab.cm.state.doc.length, '参见 [[Windows#首章]]。');
+  });
+  await page.locator('.cm-hmd-internal-link').filter({ hasText: '首章' }).hover();
+  const popup = page.locator('.reflo-preview');
+  await popup.getByRole('button', { name: '展开上下文', exact: true }).click();
+  const reader = popup.locator('.reflo-preview-context');
+  await expect(reader.locator('.reflo-context-target h1')).toHaveText('首章');
+  await expect(reader.locator('.reflo-context-page')).toHaveText('第一段正文');
+});
+
+test.describe('touch heading context', () => {
+  test.use({ viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true });
+  test('ordinary mobile swipes starting on a heading link scroll without preview, navigation or caret movement', async ({ page }) => {
+    await page.goto('/?mobile'); await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
+    await seedSectionContext(page, true);
+    await page.evaluate(() => {
+      const { cm, replace } = window.lab;
+      replace(cm.state.doc.length, cm.state.doc.length, '\n\n' + '来源笔记后文\n\n'.repeat(50));
+    });
+    const original = await originState(page);
+    const box = (await page.locator('.cm-hmd-internal-link').filter({ hasText: '章节上下文' }).boundingBox())!;
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    const session = await page.context().newCDPSession(page);
+    try {
+      await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      for (let i = 1; i <= 8; i++) {
+        await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - 100 * i / 8 }] });
+        await page.waitForTimeout(20);
+      }
+      await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } finally { await session.detach(); }
+    await expect.poll(() => page.evaluate(() => window.lab.cm.scrollDOM.scrollTop)).toBeGreaterThan(30);
+    await expect(page.locator('.reflo-preview')).toHaveCount(0);
+    const { scroll: _currentScroll, ...current } = await originState(page);
+    const { scroll: _originalScroll, ...unchanged } = original;
+    expect(current).toEqual(unchanged);
+  });
+
+  test('a mobile cross-note heading expands around the heading and keeps context through minimize and restore', async ({ page }) => {
+    await page.goto('/?mobile'); await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
+    await seedSectionContext(page, true);
+    const original = await originState(page);
+    await page.locator('.cm-hmd-internal-link').filter({ hasText: '章节上下文' }).tap();
+    const popup = page.locator('.reflo-preview'), reader = popup.locator('.reflo-preview-context');
+    await expectCompactSection(popup);
+    expect(await originState(page)).toEqual(original);
+    await popup.getByRole('button', { name: '展开上下文', exact: true }).tap();
+    await expectHeadingAnchor(reader, sectionNote);
+    const scroll = await reader.evaluate(el => el.scrollTop);
+    await popup.getByRole('button', { name: '收起预览', exact: true }).tap();
+    await expect(popup).toBeHidden();
+    await page.locator('.reflo-mobile-preview-tab').tap();
+    await expect(popup).toBeVisible();
+    await expect.poll(() => reader.evaluate(el => el.scrollTop)).toBe(scroll);
+    await expect(reader.getByRole('heading', { name: '目标章节', exact: true })).toHaveCount(1);
+    await popup.getByRole('button', { name: '收起上下文', exact: true }).tap();
+    await expectCompactSection(popup);
+    expect(await originState(page)).toEqual(original);
+    await popup.getByRole('button', { name: '关闭预览', exact: true }).tap();
+    await expect(page.locator('.reflo-preview,.reflo-mobile-preview-tab,.reflo-context-page')).toHaveCount(0);
+  });
 });
 
 test('the reported Chinese cross-note link previews from its heading fragment and jumps from the preview into a new tab', async ({ page }) => {

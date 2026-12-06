@@ -38,6 +38,8 @@ test('Windows setext headings, inline formatting and code/math headings retain c
   assert.equal(headings[1].from, source.indexOf('## **Energy**'));
   assert.equal(headings[1].to, source.indexOf('Next'));
   assert.equal(headings[2].line, 10);
+  assert.equal(source.slice(headings[0].focus.from, headings[0].focus.to), 'Title\r\n=====');
+  assert.equal(source.slice(headings[2].focus.from, headings[2].focus.to), 'Next\r\n-----');
 });
 
 test('return excerpts show wikilink aliases without raw brackets', () => {

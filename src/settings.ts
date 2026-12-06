@@ -36,13 +36,13 @@ export class ReferenceSettingsTab extends PluginSettingTab {
         .addSlider(slider => slider.setLimits(320, 760, 20).setValue(this.plugin.settings.previewWidth).setDynamicTooltip()
           .onChange(async value => { this.plugin.settings.previewWidth = value; await this.plugin.saveSettings(); }));
     }
-    new Setting(containerEl).setName('默认展开上下文').setDesc('显示附近的完整公式和说明段落。')
+    new Setting(containerEl).setName('默认展开上下文').setDesc('从被引用的位置打开原文，在预览窗内上下滚动阅读。')
       .addToggle(toggle => toggle.setValue(this.plugin.settings.showContext).onChange(async value => { this.plugin.settings.showContext = value; await this.plugin.saveSettings(); }));
     new Setting(containerEl).setName('章节链接预览与返回').setDesc('为 [[#章节]] 和 [[笔记#章节]] 添加预览、跳转和返回浮标；保留原生写法。')
       .addToggle(toggle => toggle.setValue(this.plugin.settings.headingLinks).onChange(async value => { this.plugin.settings.headingLinks = value; this.plugin.previews.closeTransient(); await this.plugin.saveSettings(); }));
     new Setting(containerEl).setName('正文长公式横向滚动').setDesc('独立公式超出当前笔记面板宽度时允许横向滚动，适用于分屏阅读。')
       .addToggle(toggle => toggle.setValue(this.plugin.settings.bodyMathScroll).onChange(async value => { this.plugin.settings.bodyMathScroll = value; await this.plugin.saveSettings(); }));
-    new Setting(containerEl).setName('输入时建议引用').setDesc('输入 @{、@fig{、@tab{、@add{、@def{ 或 @thm{ 后列出本篇及同文件夹的引用候选。支持在鼠标宏插入的括号内补全。')
+    new Setting(containerEl).setName('输入时建议引用').setDesc('输入 @{、@fig{、@tab{、@add{、@def{ 或 @thm{ 后只列出本篇候选。明确跨篇写法如 @{第二章}{2.1} 不显示外部输入候选。支持在鼠标宏插入的括号内补全。')
       .addToggle(toggle => toggle.setValue(this.plugin.settings.suggestions).onChange(async value => { this.plugin.settings.suggestions = value; await this.plugin.saveSettings(); }));
     if (this.plugin.isMobile) new Setting(containerEl).setName('手写笔阅读模式').setDesc('用笔点引用预览，用手指点引用跳转。拖动预览顶栏可保留窗口，对照多条公式。')
       .addToggle(toggle => toggle.setValue(this.plugin.settings.penReadingMode).onChange(async value => {
@@ -63,7 +63,7 @@ export class ReferenceSettingsTab extends PluginSettingTab {
       ? '选中完整内容，点选区工具中的“设为目标”，检查类型、编号和预览后确认。也可执行“将选中内容设为引用目标”命令。'
       : '先选中完整内容，再执行“将选中内容设为引用目标”。检查类型、编号和预览后确认。桌面端可在 Obsidian 快捷键设置中为此命令绑定 Alt+D；如有冲突，请换用其他组合键。此操作不会由 Alt 拖选触发。' });
     const syntax = containerEl.createDiv({ cls: 'reflo-settings-syntax' });
-    containerEl.createEl('p', { cls: 'setting-item-description', text: '编号引用优先查找本篇；本篇没有时只查同文件夹内的 Markdown，不进入子文件夹。多个同号目标会显示笔记名供选择。跨笔记跳转新开标签页，浮标返回原标签页。' });
+    containerEl.createEl('p', { cls: 'setting-item-description', text: '一组花括号只引用本篇，如 @{1.1}。跨篇请明确写 @{第二章}{1.1} 或 @fig{第二章}{1.1}，只查同文件夹中的指定笔记，不自动匹配其他笔记。跨笔记跳转新开标签页，浮标返回原标签页。' });
     syntax.createEl('strong', { text: '输入约定' });
     syntax.createEl('pre', { text: '公式引用  @{1.13a}  →  \\tag{1.13a}\n图片引用  @fig{1.3}  →  图片下方 @#fig{1.3}\n表格引用  @tab{1.3}  →  表格下方 @#tab{1.3}\n通用引用  @add{1.3}  →  内容块下方 @#add{1.3}\n定义引用  @def{1.1.1}  →  内容块下方 @#def{1.1.1}\n定理引用  @thm{1.1.1}  →  内容块下方 @#thm{1.1.1}' });
   }

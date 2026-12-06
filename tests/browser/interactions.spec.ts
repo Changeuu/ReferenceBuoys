@@ -151,9 +151,9 @@ test('expanded context renders neighboring display formulas and remains collapsi
   await popup.getByRole('button', { name: '展开上下文' }).click();
   const context = popup.locator('.reflo-preview-context');
   await expect(context).toBeVisible();
-  await expect(context.locator('mjx-container[display="true"]')).toHaveCount(2);
-  await expect(context.locator('mjx-container[display="true"] mjx-assistive-mml').first()).toContainText('1.13a');
-  await expect(context.locator('mjx-container[display="true"] mjx-assistive-mml').last()).toContainText('1.14');
+  await expect(context.locator('.reflo-context-target mjx-assistive-mml')).toContainText('1.13b');
+  await expect.poll(async () => (await context.locator('.reflo-context-page mjx-container[display="true"] mjx-assistive-mml').allTextContents()).join(' ')).toContain('1.13a');
+  await expect.poll(async () => (await context.locator('.reflo-context-page mjx-container[display="true"] mjx-assistive-mml').allTextContents()).join(' ')).toContain('1.14');
   await expect(context.locator('mjx-merror')).toHaveCount(0);
   expect((await context.boundingBox())!.height).toBeGreaterThan(80);
   await popup.screenshot({ path: '.qa/context-light.png', animations: 'disabled' });

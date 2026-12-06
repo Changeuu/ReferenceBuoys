@@ -25,8 +25,11 @@ export class HeadingLinks {
         // Avoid moving the caret into the source token or triggering native navigation before click.
         event.stopPropagation();
         if (this.host.isMobile && this.host.settings.penReadingMode) event.stopImmediatePropagation();
-        if (!this.host.isMobile || (this.host.settings.penReadingMode
-          && (type === 'mousedown' || (event as PointerEvent).pointerType !== 'touch'))) event.preventDefault();
+        // A completed touch tap emits a compatibility mousedown that can focus
+        // the editor and move its caret. Cancel only that mouse default; leave
+        // touch pointerdown untouched so a swipe can still scroll the note.
+        if (type === 'mousedown' || !this.host.isMobile || (this.host.settings.penReadingMode
+          && (event as PointerEvent).pointerType !== 'touch')) event.preventDefault();
       }, options);
       view.contentEl.addEventListener('click', event => {
         if (event.button !== 0 || modified(event)) return;
