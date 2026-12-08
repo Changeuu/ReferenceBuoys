@@ -1,4 +1,4 @@
-import { displayName, type DocumentIndex, type Span } from './model';
+import { displayName, type DocumentIndex, type Reference, type Span } from './model';
 
 interface Block extends Span { hidden: boolean }
 interface ContextIndex { blocks: Block[]; atomic: Span[] }
@@ -37,17 +37,18 @@ export function contextPage(index: DocumentIndex, edge: number, direction: 'befo
 
 /** Context is reading material: show numbered references as text rather than
  * creating another hover window. The parser already excludes literal examples. */
-export function contextMarkdown(index: DocumentIndex, span: Span): string {
+export function contextMarkdown(index: DocumentIndex, span: Span,
+  replace?: (ref: Reference, label: string) => string, references = index.references): string {
   const from = Math.max(0, Math.min(index.source.length, span.from));
   const to = Math.max(from, Math.min(index.source.length, span.to));
-  const references = index.references;
   let cursor = from, result = '';
   for (let at = firstEndingAfter(references, from); at < references.length && references[at].from < to; at++) {
     const ref = references[at];
     if (ref.from < from || ref.to > to) continue;
     // Keep literal labels literal when they contain Markdown punctuation.
-    const label = displayName(ref).replace(/[\\`*_[\]<>]/g, '\\$&');
-    result += index.source.slice(cursor, ref.from) + (ref.definition ? label : `（${label}）`);
+    const label = ref.definition ? displayName(ref) : `（${displayName(ref)}）`;
+    const rendered = replace ? replace(ref, label) : label.replace(/[\\`*_[\]<>]/g, '\\$&');
+    result += index.source.slice(cursor, ref.from) + rendered;
     cursor = ref.to;
   }
   return result + index.source.slice(cursor, to);

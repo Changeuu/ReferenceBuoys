@@ -1,4 +1,35 @@
 /* Uses Obsidian's theme variables; no remote fonts, icons, or services. */
+.reflo-outline-pane .tree-item-self > .tree-item-inner { min-width: 0; }
+.reflo-outline-pane .tree-item-self > button.reflo-outline-trigger {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 24px;
+  align-self: center;
+  width: 24px;
+  height: 20px;
+  min-height: 0;
+  margin-inline-start: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-s, 4px);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-faint);
+  font: 16px/1 var(--font-interface);
+  cursor: pointer;
+  opacity: 0;
+}
+.reflo-outline-pane .tree-item-self:is(:hover, :focus-within) > .reflo-outline-trigger {
+  opacity: 1;
+}
+.reflo-outline-pane .tree-item-self > .reflo-outline-trigger:is(:hover, :focus-visible) {
+  color: var(--text-accent);
+  background: var(--background-modifier-hover);
+}
+.reflo-outline-pane .reflo-outline-trigger:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
 .reflo-reference {
   --reflo-accent: var(--text-accent);
   display: inline !important;
@@ -78,12 +109,61 @@
 .reflo-text-button { appearance: none; background: transparent !important; border: none !important; box-shadow: none !important; padding: 2px 0 !important; height: auto; font-size: 11px; color: var(--text-muted); cursor: pointer; }
 .reflo-text-button:hover { color: var(--text-accent); }
 .reflo-preview.has-context { height: var(--reflo-reading-height); }
+.reflo-preview.has-mentions > .reflo-preview-body,
+.reflo-preview.has-mentions > .reflo-preview-context,
+.reflo-preview.has-mentions .reflo-context-toggle { display: none; }
+.reflo-mentions-panel {
+  flex: 1 1 auto;
+  max-height: min(44vh, 360px);
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px 14px;
+}
+.reflo-formula-mentions-header, .reflo-formula-mentions-scopes { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.reflo-formula-mentions-header { justify-content: space-between; margin-bottom: 6px; }
+.reflo-formula-mentions-header > strong { margin-inline-end: auto; }
+.reflo-formula-mentions-list { list-style: none; padding: 0; margin: 6px 0 0; }
+.reflo-formula-mentions-status:empty { margin: 0; }
+.reflo-formula-mentions-header button, .reflo-formula-mentions-scope {
+  font-size: var(--font-ui-small);
+  box-shadow: none;
+}
+.reflo-formula-mentions-scope[aria-pressed="true"] { color: var(--text-accent); }
+.reflo-formula-mentions-status, .reflo-formula-mention-location { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.reflo-formula-mention {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  height: auto;
+  gap: 3px;
+  padding: 8px 6px;
+  border: 0;
+  border-bottom: 1px solid var(--background-modifier-border);
+  box-shadow: none;
+  background: transparent;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.reflo-formula-mention:hover, .reflo-formula-mention:focus-visible { background: var(--background-modifier-hover); }
 .reflo-preview-context {
   flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain;
   font-family: var(--font-text); font-size: 15px; line-height: var(--line-height-normal, 1.6);
   scrollbar-gutter: stable; touch-action: pan-x pan-y; overflow-anchor: none;
 }
 .reflo-preview-context[hidden] { display: none; }
+:where(.reflo-preview:not(.reflo-mobile-preview)) :is(.reflo-preview-body, .reflo-preview-context) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+.reflo-preview-footer { user-select: none; }
+.reflo-preview:not(.reflo-mobile-preview) .reflo-copy-math {
+  user-select: all;
+  cursor: text;
+}
 .reflo-context-page { display: flow-root; min-width: 0; padding: 6px 18px; overflow-wrap: anywhere; }
 .reflo-context-page > :first-child { margin-top: .35em; }
 .reflo-context-page > :last-child { margin-bottom: .35em; }
@@ -312,3 +392,45 @@
 body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) mjx-container[display="true"]::-webkit-scrollbar { height: 8px; }
 body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) mjx-container[display="true"]::-webkit-scrollbar-track { background: var(--background-secondary); border-radius: 4px; }
 body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) mjx-container[display="true"]::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb-bg, var(--text-faint)); border-radius: 4px; }
+
+/* Keep a copy point beside each real tag, outside the mathematical content. */
+.reflo-preview mjx-container.reflo-has-copy-tags {
+  position: relative;
+  box-sizing: border-box;
+  padding-inline-end: 28px !important;
+}
+.reflo-preview button.reflo-formula-reference-copy {
+  position: absolute;
+  transform: translateY(-50%);
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 24px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: var(--radius-s, 4px);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-faint);
+  font: 16px/1 var(--font-interface);
+  opacity: .55;
+  cursor: pointer;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  touch-action: manipulation;
+}
+.reflo-preview button.reflo-formula-reference-copy::before { content: '•'; }
+.reflo-preview button.reflo-formula-reference-copy:is(:hover, :focus-visible) {
+  opacity: 1;
+  color: var(--text-accent);
+  background: var(--background-modifier-hover);
+}
+.reflo-preview button.reflo-formula-reference-copy:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+.reflo-preview button.reflo-formula-reference-copy.is-copied::before { content: '✓'; }
+.reflo-mobile-preview mjx-container.reflo-has-copy-tags { padding-inline-end: 34px !important; }
+.reflo-mobile-preview button.reflo-formula-reference-copy { width: 28px; height: 30px; opacity: .75; }

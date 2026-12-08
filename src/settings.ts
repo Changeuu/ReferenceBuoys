@@ -38,7 +38,9 @@ export class ReferenceSettingsTab extends PluginSettingTab {
     }
     new Setting(containerEl).setName('默认展开上下文').setDesc('从被引用的位置打开原文，在预览窗内上下滚动阅读。')
       .addToggle(toggle => toggle.setValue(this.plugin.settings.showContext).onChange(async value => { this.plugin.settings.showContext = value; await this.plugin.saveSettings(); }));
-    new Setting(containerEl).setName('章节链接预览与返回').setDesc('为 [[#章节]] 和 [[笔记#章节]] 添加预览、跳转和返回浮标；保留原生写法。')
+    new Setting(containerEl).setName('章节链接预览与返回').setDesc(this.plugin.isMobile
+      ? '为 [[#章节]] 和 [[笔记#章节]] 提供预览、跳转和返回浮标。'
+      : '为章节双链提供预览、跳转和返回浮标，同时在内置大纲的标题右侧显示预览圆点。')
       .addToggle(toggle => toggle.setValue(this.plugin.settings.headingLinks).onChange(async value => { this.plugin.settings.headingLinks = value; this.plugin.previews.closeTransient(); await this.plugin.saveSettings(); }));
     new Setting(containerEl).setName('正文长公式横向滚动').setDesc('独立公式超出当前笔记面板宽度时允许横向滚动，适用于分屏阅读。')
       .addToggle(toggle => toggle.setValue(this.plugin.settings.bodyMathScroll).onChange(async value => { this.plugin.settings.bodyMathScroll = value; await this.plugin.saveSettings(); }));

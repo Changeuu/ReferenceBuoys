@@ -16,7 +16,7 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/'); await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
 });
 
-test('reported align highlights the exact body row in both focused and full previews', async ({ page }) => {
+test('reported align highlights the exact body row in both compact and expanded context', async ({ page }) => {
   for (const [label, semantic] of [['2.1.34', '代入'], ['2.1.35', '构造傅里叶逆变换'], ['2.1.36', '2.1.22']]) {
     await openFormula(page, label);
     const popup = page.locator('.reflo-preview');
@@ -26,20 +26,20 @@ test('reported align highlights the exact body row in both focused and full prev
     await expect(row).toHaveCount(1);
     expect(await text()).toContain(semantic);
     await expect(popup.locator('mjx-merror')).toHaveCount(0);
-    await expect(popup.locator('mjx-assistive-mml')).toContainText('η');
-    await expect(popup.locator('mjx-assistive-mml')).toContainText('省略');
+    await expect(popup.locator('.reflo-preview-body mjx-assistive-mml')).toContainText('η');
+    await expect(popup.locator('.reflo-preview-body mjx-assistive-mml')).toContainText('省略');
     if (label === '2.1.36') {
-      await expect(popup.locator('mjx-assistive-mml')).not.toContainText('2.1.35');
+      await expect(popup.locator('.reflo-preview-body mjx-assistive-mml')).not.toContainText('2.1.35');
       await popup.screenshot({ path: '.qa/math-focused.png', animations: 'disabled' });
     }
-    await popup.getByRole('button', { name: '展开完整公式组', exact: true }).click();
-    await expect(popup.getByRole('button', { name: '聚焦引用', exact: true })).toHaveAttribute('aria-expanded', 'true');
-    await expect(popup.locator('mjx-assistive-mml')).toContainText('2.1.34');
-    await expect(popup.locator('mjx-assistive-mml')).toContainText('2.1.35');
-    await expect(popup.locator('mjx-assistive-mml')).toContainText('2.1.36');
+    await popup.getByRole('button', { name: '展开上下文', exact: true }).click();
+    await expect(popup.getByRole('button', { name: '收起上下文', exact: true })).toHaveAttribute('aria-expanded', 'true');
+    await expect(popup.locator('.reflo-preview-body mjx-assistive-mml')).toContainText('2.1.34');
+    await expect(popup.locator('.reflo-preview-body mjx-assistive-mml')).toContainText('2.1.35');
+    await expect(popup.locator('.reflo-preview-body mjx-assistive-mml')).toContainText('2.1.36');
     await expect(row).toHaveCount(1); expect(await text()).toContain(semantic);
     if (label === '2.1.36') await popup.screenshot({ path: '.qa/math-full.png', animations: 'disabled' });
-    await popup.getByRole('button', { name: '聚焦引用', exact: true }).click();
+    await popup.getByRole('button', { name: '收起上下文', exact: true }).click();
     await expect(row).toHaveCount(1); expect(await text()).toContain(semantic);
     await popup.getByRole('button', { name: '关闭预览', exact: true }).click();
   }
@@ -94,33 +94,33 @@ F(x)&=a\tag{n1}\\ &=b\notag\\ &=c\tag{n2}\\ &=d\notag\\
   const popup = page.locator('.reflo-preview');
   await popup.getByRole('button', { name: '固定此预览，留在旁边对照', exact: true }).click();
   await expect(popup.locator('mjx-merror')).toHaveCount(0);
-  await expect(popup.locator('mjx-assistive-mml')).toContainText('−x');
-  await popup.getByRole('button', { name: '展开完整公式组', exact: true }).click();
+  await expect(popup.locator('.reflo-preview-body mjx-assistive-mml')).toContainText('−x');
+  await popup.getByRole('button', { name: '展开上下文', exact: true }).click();
   await page.evaluate(() => {
     const source = window.lab.cm.state.doc.toString(), at = source.lastIndexOf('F(x)');
     window.lab.replace(at, at + 4, 'G(x)');
   });
-  await expect(popup.locator('mjx-assistive-mml')).toContainText('G');
-  await expect(popup.getByRole('button', { name: '聚焦引用', exact: true })).toBeVisible();
-  await popup.getByRole('button', { name: '聚焦引用', exact: true }).click();
-  await expect(popup.locator('mjx-assistive-mml')).toContainText('G');
-  await expect(popup.locator('mjx-assistive-mml')).toContainText('省略');
+  await expect(popup.locator('.reflo-preview-body mjx-assistive-mml')).toContainText('G');
+  await expect(popup.getByRole('button', { name: '收起上下文', exact: true })).toBeVisible();
+  await popup.getByRole('button', { name: '收起上下文', exact: true }).click();
+  await expect(popup.locator('.reflo-preview-body mjx-assistive-mml')).toContainText('G');
+  await expect(popup.locator('.reflo-preview-body mjx-assistive-mml')).toContainText('省略');
 });
 
-test('mobile focus, full-group toggle and minimized restoration remain usable', async ({ page }) => {
+test('mobile focus, full-group context and minimized restoration remain usable', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/?mobile=1'); await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await openFormula(page);
   const popup = page.locator('.reflo-preview');
-  await expect(popup.locator('mjx-assistive-mml')).toContainText('η');
-  await popup.getByRole('button', { name: '展开完整公式组', exact: true }).click();
-  await expect(popup.locator('mjx-assistive-mml')).toContainText('2.1.35');
+  await expect(popup.locator('.reflo-preview-body mjx-assistive-mml')).toContainText('η');
+  await popup.getByRole('button', { name: '展开上下文', exact: true }).click();
+  await expect(popup.locator('.reflo-preview-body mjx-assistive-mml')).toContainText('2.1.35');
   await popup.getByRole('button', { name: '收起预览', exact: true }).click();
   await expect(popup).toBeHidden();
   await page.getByRole('button', { name: '恢复预览：式 2.1.36', exact: true }).click();
-  await expect(popup.getByRole('button', { name: '聚焦引用', exact: true })).toBeVisible();
-  await popup.getByRole('button', { name: '聚焦引用', exact: true }).click();
-  await expect(popup.locator('mjx-assistive-mml')).not.toContainText('2.1.35');
+  await expect(popup.getByRole('button', { name: '收起上下文', exact: true })).toBeVisible();
+  await popup.getByRole('button', { name: '收起上下文', exact: true }).click();
+  await expect(popup.locator('.reflo-preview-body mjx-assistive-mml')).not.toContainText('2.1.35');
   const box = (await popup.boundingBox())!; expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(390);
   await popup.screenshot({ path: '.qa/math-focused-mobile.png', animations: 'disabled' });
 });

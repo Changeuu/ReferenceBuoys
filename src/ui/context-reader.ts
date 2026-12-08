@@ -1,14 +1,30 @@
-import { Component, MarkdownRenderer, type App } from 'obsidian';
-import { contextMarkdown, contextPage } from '../core/context';
+import { Component, type App } from 'obsidian';
+import { ChangeSet, type ChangeDesc } from '@codemirror/state';
+import { contextPage } from '../core/context';
+import { contiguousEdit } from '../core/anchors';
+import { renderPreviewMarkdown } from './preview-source';
 import type { DocumentIndex, Span } from '../core/model';
 
 type Direction = 'before' | 'after';
-interface Page { span: Span; el: HTMLElement; component?: Component; target: boolean }
-interface Anchor { el: HTMLElement; top: number; scroll: number }
+interface Page { span: Span; el: HTMLElement; component?: Component; target: boolean; source?: string }
+interface Anchor { el: HTMLElement; top: number; scroll: number; page: Page; trail: number[]; text: string | null }
 interface SelectionSnapshot { anchor: Node | null; anchorOffset: number; focus: Node | null; focusOffset: number }
+function snapshotSelection(selection: Selection | null): SelectionSnapshot | undefined {
+  if (selection) return { anchor: selection.anchorNode, anchorOffset: selection.anchorOffset,
+    focus: selection.focusNode, focusOffset: selection.focusOffset };
+}
+function sameSelection(snapshot: SelectionSnapshot | undefined, selection: Selection | null): boolean {
+  return snapshot?.anchor === selection?.anchorNode && snapshot?.anchorOffset === selection?.anchorOffset
+    && snapshot?.focus === selection?.focusNode && snapshot?.focusOffset === selection?.focusOffset;
+}
 interface Grab {
   id: number; x: number; y: number; scroll: number;
-  mode: 'pending' | 'grab' | 'select'; text: boolean; selection?: SelectionSnapshot;
+  active: boolean; selection?: SelectionSnapshot;
+}
+/** Only page margins and rendered graphics use the primary button for panning. */
+export function isPanSurface(element: Element): boolean {
+  return element.matches('.reflo-preview-context, .reflo-context-page, .reflo-context-target, .reflo-preview-body, img')
+    || Boolean(element.closest('mjx-container') && !element.closest('.reflo-copy-math'));
 }
 const owners = new WeakMap<HTMLElement, ContextReader>();
 
@@ -49,6 +65,15 @@ export class ContextReader {
   private deferred?: { key: string; scroll: number; width: number; height: number };
   private edgeIntent?: Direction;
   private touchIntent?: { id: number; x: number; y: number; used: boolean };
+  private selectionGesture = false;
+  private selectionRevision = 0;
+  private selectionOwned = false;
+  private contentVersion = 0;
+  private pendingChanges?: ChangeDesc;
+  private expectedSource?: string;
+  private awaitingIndex = false;
+  private patching = false;
+  private dirty = new Set<Page>();
 
   constructor(private app: App, private viewport: HTMLElement, private targetEl: HTMLElement,
     private index: DocumentIndex, target: Span, private path: string) {
@@ -97,8 +122,132 @@ export class ContextReader {
     this.schedule();
   }
 
+  /** Preview-level pointer tracking also receives releases outside this viewport. */
+  setSelectionGesture(active: boolean): void {
+    if (this.disposed || this.selectionGesture === active) return;
+    this.selectionGesture = active;
+    this.selectionRevision++;
+    this.deferred = undefined;
+    // A drag's pending edge intent must not retire its finished selection.
+    if (!active) this.edgeIntent = undefined;
+    this.schedule();
+  }
+
+  /** Queue exact editor changes; keep the displayed DOM until its new index is ready. */
+  mapPositions(changes: ChangeDesc, source?: string): void {
+    if (this.disposed || changes.empty) return;
+    this.pendingChanges = this.pendingChanges && this.pendingChanges.newLength === changes.length
+      ? this.pendingChanges.composeDesc(changes) : changes;
+    this.expectedSource = source;
+    this.awaitingIndex = true;
+    this.contentVersion++;
+  }
+
+  /** Rebase cached page bounds and replace only pages whose original text changed. */
+  async update(index: DocumentIndex, target: Span): Promise<void> {
+    if (this.disposed || (this.expectedSource !== undefined && index.source !== this.expectedSource)) return;
+    const oldTarget = this.targetPage.span;
+    const sameSource = this.index.source === index.source;
+    const queued = this.pendingChanges;
+    const edit = !sameSource ? contiguousEdit(this.index.source, index.source) : undefined;
+    const changes = !sameSource && queued?.length === this.index.source.length && queued.newLength === index.source.length
+      ? queued : ChangeSet.of(edit ? [edit] : [], this.index.source.length);
+    this.pendingChanges = undefined; this.expectedSource = undefined; this.awaitingIndex = false;
+    if (sameSource && target.from === oldTarget.from && target.to === oldTarget.to) {
+      this.index = index; this.schedule(); return;
+    }
+    if (!sameSource) this.contentVersion++;
+    for (const page of this.pages) if (!page.target) {
+      const old = page.span;
+      const mapped = sameSource ? { ...old } : { from: changes.mapPos(old.from, -1), to: changes.mapPos(old.to, -1) };
+      if (old.to === oldTarget.from) mapped.to = target.from;
+      if (old.from === oldTarget.to) mapped.from = target.to;
+      const from = Math.max(0, Math.min(mapped.from, index.source.length));
+      page.span = { from, to: Math.max(from, Math.min(mapped.to, index.source.length)) };
+      this.describe(page);
+      if (page.source !== index.source.slice(page.span.from, page.span.to)) this.dirty.add(page);
+    }
+    this.index = index;
+    this.targetPage.span = { ...target }; this.describe(this.targetPage);
+    this.failed.clear(); this.deferred = undefined; this.edgeIntent = undefined;
+    this.describeRange();
+    await this.refreshPages();
+    this.schedule();
+  }
+
+  /** Commit a newly rendered target without collapsing or reopening the reader. */
+  replaceTarget(element: HTMLElement): void {
+    if (this.disposed || element === this.targetEl) return;
+    const anchor = this.captureAnchor();
+    this.targetEl.replaceWith(element); this.targetEl = element;
+    if (!this.targetPage.el.contains(element)) this.targetPage.el.appendChild(element);
+    this.restoreAnchor(anchor); this.rememberAnchor();
+  }
+
+  private async refreshPages(): Promise<void> {
+    if (this.disposed || this.patching || this.awaitingIndex || !this.dirty.size) return;
+    const selected = this.selectedPages();
+    const pages = [...this.dirty].filter(page => this.pages.includes(page) && !selected.has(page));
+    if (this.selectionGesture || !pages.length) return;
+    const version = this.contentVersion, index = this.index;
+    this.patching = true; this.busy();
+    const replacements: Array<{ page: Page; next: Page }> = [];
+    try {
+      for (const page of pages) {
+        const el = this.viewport.ownerDocument.createElement('div'); el.className = page.el.className;
+        const component = new PageComponent(); component.load();
+        const next: Page = { el, component, target: false, span: { ...page.span },
+          source: index.source.slice(page.span.from, page.span.to) };
+        this.pending.add(next); this.describe(next);
+        try {
+          await renderPreviewMarkdown(this.app, next.source!, el, this.path, component,
+            { references: 'labels', index, span: next.span });
+        } catch (error) {
+          this.pending.delete(next); this.release(next);
+          // Keep the last readable page; another source edit can retry it.
+          if (version === this.contentVersion) this.dirty.delete(page);
+          if (!this.disposed) console.error('Reference Buoys: context page refresh failed', error);
+          continue;
+        }
+        if (this.disposed || version !== this.contentVersion) {
+          this.pending.delete(next); this.release(next); break;
+        }
+        replacements.push({ page, next });
+      }
+      const anchor = this.captureAnchor(), protectedPages = this.selectedPages();
+      for (const { page, next } of replacements) {
+        this.pending.delete(next);
+        if (this.disposed || version !== this.contentVersion || this.selectionGesture
+          || protectedPages.has(page) || !this.pages.includes(page)) { this.release(next); continue; }
+        const old = { ...page };
+        this.observer?.unobserve(old.el);
+        old.el.replaceWith(next.el);
+        page.el = next.el; page.component = next.component; page.source = next.source;
+        this.dirty.delete(page); this.release(old);
+        this.observer?.observe(page.el);
+      }
+      this.restoreAnchor(anchor); this.rememberAnchor();
+    } finally {
+      for (const { next } of replacements) if (this.pending.delete(next)) this.release(next);
+      this.patching = false; this.busy();
+      // A newer index may have arrived during a slow embed render. Its update
+      // could not schedule while patching; resume it after dropping stale DOM.
+      if (!this.disposed && version !== this.contentVersion) this.schedule();
+    }
+  }
+
   private listen(): void {
     const signal = this.abort.signal;
+    this.viewport.ownerDocument.addEventListener('selectionchange', () => {
+      const selection = this.viewport.ownerDocument.getSelection();
+      const owned = !!selection?.anchorNode && this.viewport.contains(selection.anchorNode);
+      const retained = this.pages.filter(page => !page.target).length > 7;
+      if (!owned && !this.selectionOwned && !retained) return;
+      this.selectionOwned = owned;
+      this.selectionRevision++;
+      this.deferred = undefined;
+      this.schedule();
+    }, { signal });
     this.viewport.addEventListener('scroll', () => {
       const current = this.viewport.scrollTop;
       if (current !== this.previousScroll) {
@@ -147,10 +296,10 @@ export class ContextReader {
       }
     }, { capture: true, signal });
     this.viewport.addEventListener('dragstart', event => {
-      if (this.grab && (!this.grab.text || this.grab.mode === 'grab')) event.preventDefault();
+      if (this.grab) event.preventDefault();
     }, { signal });
     this.viewport.addEventListener('selectstart', event => {
-      if (this.grab?.mode === 'grab') event.preventDefault();
+      if (this.grab?.active) event.preventDefault();
     }, { signal });
     if (typeof ResizeObserver !== 'undefined') {
       this.observer = new ResizeObserver(() => {
@@ -192,9 +341,12 @@ export class ContextReader {
     return span;
   }
 
-  private async extend(direction: Direction, advanceWindow = false): Promise<boolean> {
+  private async extend(direction: Direction, advanceWindow = false, releaseSelection = false): Promise<boolean> {
     const span = this.next(direction);
-    if (!span || this.disposed) return false;
+    if (!span || this.disposed || this.awaitingIndex || this.patching) return false;
+    const version = this.contentVersion;
+    const selectionRevision = this.selectionRevision;
+    const selectionState = releaseSelection ? snapshotSelection(this.viewport.ownerDocument.getSelection()) : undefined;
     const boundary = direction === 'before' ? this.pages[0].span.from : this.pages.at(-1)!.span.to;
     const key = `${direction}:${boundary}`;
     if (this.failed.has(key)) return false;
@@ -205,17 +357,18 @@ export class ContextReader {
       const el = this.viewport.ownerDocument.createElement('div');
       el.className = 'reflo-context-page';
       const component = new PageComponent(); component.load();
-      page = { el, component, span, target: false };
+      page = { el, component, span, target: false, source: this.index.source.slice(span.from, span.to) };
       this.describe(page); this.pending.add(page);
       try {
-        await MarkdownRenderer.render(this.app, contextMarkdown(this.index, span), el, this.path, component);
+        await renderPreviewMarkdown(this.app, page.source!, el, this.path, component,
+          { references: 'labels', index: this.index, span });
       } catch (error) {
         this.pending.delete(page); this.release(page);
         this.failed.add(key);
         throw error;
       }
       this.pending.delete(page);
-      if (this.disposed) { this.release(page); return false; }
+      if (this.disposed || version !== this.contentVersion) { this.release(page); return false; }
     }
     // Rendering may have yielded while the reader scrolled away or reversed.
     const slide = advanceWindow && this.preference === direction && this.atEdge(direction);
@@ -224,7 +377,9 @@ export class ContextReader {
     else { this.pages.push(page); this.viewport.appendChild(page.el); }
     this.observer?.observe(page.el);
     this.restoreAnchor(anchor);
-    this.trim(direction, slide);
+    const canRelease = releaseSelection && selectionRevision === this.selectionRevision
+      && sameSelection(selectionState, this.viewport.ownerDocument.getSelection());
+    this.trim(direction, slide, canRelease);
     this.describeRange();
     this.rememberAnchor();
     const retained = this.pages.includes(page);
@@ -232,15 +387,32 @@ export class ContextReader {
     return retained;
   }
 
-  private trim(direction: Direction, advanceWindow: boolean): void {
-    while (this.pages.filter(page => !page.target).length > 7) {
+  private trim(direction: Direction, advanceWindow: boolean, releaseSelection = false): void {
+    let selected = this.selectedPages();
+    if (selected.size && !this.selectionGesture && releaseSelection) {
+      const opposite = direction === 'after' ? this.pages[0] : this.pages.at(-1)!;
+      // Keeping a finished selection is useful until the reader deliberately
+      // leaves it behind. It must not hold the rest of the note in the DOM.
+      if (!this.selectionVisible() || (advanceWindow && selected.has(opposite))) {
+        this.viewport.ownerDocument.getSelection()?.removeAllRanges();
+        selected = new Set();
+      }
+    }
+    while (this.pages.filter(page => !page.target && !selected.has(page)).length > 7) {
       const box = this.viewport.getBoundingClientRect();
       const first = this.pages[0], last = this.pages.at(-1)!;
       const firstOffscreen = first.el.getBoundingClientRect().bottom <= box.top + 1;
       const lastOffscreen = last.el.getBoundingClientRect().top >= box.bottom - 1;
       // Usually trim opposite the reading direction. If the reader reversed
       // while rendering, discard the other offscreen edge instead.
-      const removeFirst = advanceWindow ? direction === 'after' : firstOffscreen && (!lastOffscreen || direction === 'after');
+      let removeFirst = advanceWindow ? direction === 'after' : firstOffscreen && (!lastOffscreen || direction === 'after');
+      // Preserve every selected node, including across more than seven pages.
+      // Only the surrounding unselected buffer is capped. If its other edge
+      // is also selected, the remaining pages necessarily belong to the range.
+      if (selected.has(removeFirst ? first : last)) {
+        if (selected.has(removeFirst ? last : first)) break;
+        removeFirst = !removeFirst;
+      }
       const removed = removeFirst ? this.pages.shift()! : this.pages.pop()!;
       const anchor = this.captureAnchor();
       this.observer?.unobserve(removed.el);
@@ -250,8 +422,33 @@ export class ContextReader {
     }
   }
 
+  private selectedPages(): Set<Page> {
+    const selection = this.viewport.ownerDocument.getSelection();
+    const result = new Set<Page>();
+    if (!selection?.anchorNode || !this.viewport.contains(selection.anchorNode)
+      || (!this.selectionGesture && selection.isCollapsed)) return result;
+    for (let at = 0; at < selection.rangeCount; at++) {
+      const range = selection.getRangeAt(at);
+      for (const page of this.pages) if (range.intersectsNode(page.el)) result.add(page);
+    }
+    return result;
+  }
+
+  private selectionVisible(): boolean {
+    const selection = this.viewport.ownerDocument.getSelection();
+    const box = this.viewport.getBoundingClientRect();
+    if (!selection?.anchorNode || !this.viewport.contains(selection.anchorNode)) return false;
+    for (let at = 0; at < selection.rangeCount; at++) {
+      const range = selection.getRangeAt(at);
+      if (!range.intersectsNode(this.viewport)) continue;
+      const bounds = range.getBoundingClientRect();
+      if (bounds.bottom > box.top && bounds.top < box.bottom) return true;
+    }
+    return false;
+  }
+
   private schedule(): void {
-    if (this.disposed || owners.get(this.viewport) !== this || this.loading || this.frame !== undefined) return;
+    if (this.disposed || owners.get(this.viewport) !== this || this.loading || this.patching || this.awaitingIndex || this.frame !== undefined) return;
     this.frame = this.win.requestAnimationFrame(() => {
       this.frame = undefined;
       void this.fill();
@@ -259,13 +456,20 @@ export class ContextReader {
     this.busy();
   }
   private async fill(): Promise<void> {
-    if (this.disposed || this.loading || !this.viewport.isConnected || !this.viewport.clientHeight) { this.busy(); return; }
+    if (this.disposed || this.loading || this.patching || this.awaitingIndex || !this.viewport.isConnected || !this.viewport.clientHeight) { this.busy(); return; }
+    const version = this.contentVersion;
+    if (this.dirty.size) await this.refreshPages();
+    if (this.disposed || this.awaitingIndex) { this.busy(); return; }
+    const requested = this.edgeIntent;
+    this.edgeIntent = undefined;
+    const releaseSelection = requested !== undefined && !this.selectionGesture;
+    this.trim(this.preference, false, releaseSelection);
+    this.describeRange(); this.rememberAnchor();
     const threshold = Math.min(240, this.viewport.clientHeight / 2);
     const near = (direction: Direction) => direction === 'before' ? this.viewport.scrollTop < threshold
       : this.viewport.scrollHeight - this.viewport.clientHeight - this.viewport.scrollTop < threshold;
-    const atCap = this.pages.filter(page => !page.target).length >= 7;
-    const requested = this.edgeIntent;
-    this.edgeIntent = undefined;
+    const selected = this.selectedPages();
+    const atCap = this.pages.filter(page => !page.target && !selected.has(page)).length >= 7;
     const advanceWindow = atCap && requested !== undefined && this.atEdge(requested);
     // At the physical edge, the opposite page can still be partly visible.
     // A deliberate scroll may retire it. Background prefetch must not do so.
@@ -282,7 +486,7 @@ export class ContextReader {
     if (!direction) { this.busy(); return; }
     this.loading = true; this.busy();
     let changed = false;
-    try { changed = await this.extend(direction, advanceWindow); }
+    try { changed = await this.extend(direction, advanceWindow, releaseSelection); }
     catch (error) {
       if (!this.disposed) {
         console.error('Reference Buoys: context page rendering failed', error);
@@ -293,7 +497,7 @@ export class ContextReader {
         }
       }
     } finally { this.loading = false; this.busy(); }
-    if (changed || this.edgeIntent) this.schedule();
+    if (changed || this.edgeIntent || version !== this.contentVersion) this.schedule();
   }
 
   private captureAnchor(): Anchor | undefined {
@@ -309,12 +513,29 @@ export class ContextReader {
       if (!(child instanceof HTMLElement)) break;
       el = child;
     }
-    return { el, top: el.getBoundingClientRect().top - top, scroll: this.viewport.scrollTop };
+    const trail: number[] = [];
+    for (let child = el; child !== page.el && child.parentElement; child = child.parentElement) {
+      trail.unshift([...child.parentElement.children].indexOf(child));
+    }
+    return { el, top: el.getBoundingClientRect().top - top, scroll: this.viewport.scrollTop, page, trail, text: el.textContent };
   }
   private restoreAnchor(anchor?: Anchor): void {
-    if (anchor && this.viewport.contains(anchor.el)) {
-      this.scrollBy(anchor.el.getBoundingClientRect().top - this.viewport.getBoundingClientRect().top - anchor.top);
+    if (!anchor) return;
+    let element = anchor.el;
+    if (!this.viewport.contains(element) && this.pages.includes(anchor.page)) {
+      const matches = [...anchor.page.el.querySelectorAll<HTMLElement>(anchor.el.tagName.toLowerCase())]
+        .filter(candidate => candidate.textContent === anchor.text);
+      if (matches.length === 1) element = matches[0];
+      else {
+        element = anchor.page.el;
+        for (const at of anchor.trail) {
+          const child = element.children[at];
+          if (!(child instanceof HTMLElement)) break;
+          element = child;
+        }
+      }
     }
+    if (this.viewport.contains(element)) this.scrollBy(element.getBoundingClientRect().top - this.viewport.getBoundingClientRect().top - anchor.top);
   }
   private rememberAnchor(): void { this.anchor = this.captureAnchor(); this.previousScroll = this.viewport.scrollTop; }
   private scrollBy(delta: number): void {
@@ -330,10 +551,11 @@ export class ContextReader {
   }
   private busy(): void {
     if (owners.get(this.viewport) !== this) return;
-    const value = !this.disposed && (this.loading || this.frame !== undefined) ? 'true' : 'false';
+    const value = !this.disposed && (this.loading || this.patching || this.frame !== undefined) ? 'true' : 'false';
     this.viewport.setAttribute('aria-busy', value); this.viewport.dataset.contextLoading = value;
   }
   private release(page: Page): void {
+    this.dirty.delete(page);
     if (page.component instanceof PageComponent) page.component.retire();
     else page.component?.unload();
     page.el.replaceChildren(); page.el.remove();
@@ -364,45 +586,37 @@ export class ContextReader {
     if (event.clientX < left || event.clientX >= left + this.viewport.clientWidth
       || event.clientY < top || event.clientY >= top + this.viewport.clientHeight) return;
     const element = event.target instanceof Element ? event.target : undefined;
-    if (!element || element.closest('a, button, input, textarea, select, summary, video, audio, [role="button"], [role="link"], [contenteditable="true"]')) return;
-    const text = element !== this.viewport && !element.matches('.reflo-context-page, .reflo-context-target, .reflo-preview-body, img')
-      && !element.closest('mjx-container');
-    const selection = this.viewport.ownerDocument.getSelection();
+    if (!element || !isPanSurface(element) || element.closest('a, button, input, textarea, select, summary, video, audio, [role="button"], [role="link"], [contenteditable="true"]')) return;
     this.suppressClickUntil = 0;
-    this.grab = { id: event.pointerId, x: event.clientX, y: event.clientY, scroll: this.viewport.scrollTop, mode: 'pending', text,
-      selection: selection ? { anchor: selection.anchorNode, anchorOffset: selection.anchorOffset, focus: selection.focusNode, focusOffset: selection.focusOffset } : undefined };
+    this.grab = { id: event.pointerId, x: event.clientX, y: event.clientY, scroll: this.viewport.scrollTop, active: false,
+      selection: snapshotSelection(this.viewport.ownerDocument.getSelection()) };
   }
   private moveGrab(event: PointerEvent): void {
     const grab = this.grab;
     if (!grab || grab.id !== event.pointerId || !(event.buttons & 1)) return;
     const dx = event.clientX - grab.x, dy = event.clientY - grab.y;
-    if (grab.mode === 'pending' && Math.hypot(dx, dy) > 5) {
-      // Decide once: vertical reading gestures grab, horizontal text gestures
-      // retain the browser's selection behavior. Shift-drag never enters here.
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || (grab.text && Math.abs(dy) <= Math.abs(dx))) {
-        grab.mode = 'select'; return;
-      }
-      grab.mode = 'grab'; this.viewport.classList.add('is-grabbing');
+    if (!grab.active && Math.hypot(dx, dy) > 5) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) { this.endGrab(); return; }
+      grab.active = true; this.viewport.classList.add('is-grabbing');
       if (dy) this.intent(dy > 0 ? 'before' : 'after');
       this.clearGestureSelection(grab);
       try { this.viewport.setPointerCapture(event.pointerId); } catch { /* A completed contact needs no capture. */ }
     }
-    if (grab.mode !== 'grab') return;
+    if (!grab.active) return;
     event.preventDefault(); this.viewport.scrollTop = grab.scroll - dy;
   }
   private clearGestureSelection(grab: Grab): void {
     const selection = this.viewport.ownerDocument.getSelection(), previous = grab.selection;
     if (!selection || !selection.anchorNode || !selection.focusNode
       || !this.viewport.contains(selection.anchorNode) || !this.viewport.contains(selection.focusNode)) return;
-    if (previous && previous.anchor === selection.anchorNode && previous.anchorOffset === selection.anchorOffset
-      && previous.focus === selection.focusNode && previous.focusOffset === selection.focusOffset) return;
+    if (sameSelection(previous, selection)) return;
     selection.removeAllRanges();
   }
   private endGrab(): void {
     const grab = this.grab; this.grab = undefined;
     this.viewport.classList.remove('is-grabbing');
     if (!grab) return;
-    if (grab.mode === 'grab') { this.clearGestureSelection(grab); this.suppressClickUntil = performance.now() + 700; }
+    if (grab.active) { this.clearGestureSelection(grab); this.suppressClickUntil = performance.now() + 700; }
     if (this.viewport.hasPointerCapture(grab.id)) this.viewport.releasePointerCapture(grab.id);
   }
 

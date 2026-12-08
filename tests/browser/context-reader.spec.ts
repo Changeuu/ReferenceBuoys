@@ -192,7 +192,7 @@ test('remote context uses the destination markdown and closes cleanly without na
   expect(await state(page)).toEqual(original);
 });
 
-test('default expanded context supports real content grabbing while paragraph text remains selectable', async ({ page }) => {
+test('default expanded context grabs blank padding while ordinary paragraph drags select text', async ({ page }) => {
   await ready(page); await seed(page);
   await page.evaluate(async () => { window.lab.plugin.settings.showContext = true; await window.lab.plugin.saveSettings(); });
   const original = await state(page);
@@ -205,10 +205,9 @@ test('default expanded context supports real content grabbing while paragraph te
   const cardBefore = (await card.boundingBox())!;
   const target = reader.locator('.reflo-context-target');
   const targetBefore = (await target.boundingBox())!.y;
-  // A vertical content grab must never drag the whole popup. Paragraphs can
-  // also be grabbed with the primary button; Shift-drag keeps text selection.
-  const math = (await target.locator('mjx-container').boundingBox())!;
-  const x = math.x + math.width / 2, y = math.y + math.height / 2;
+  // Blank padding remains a grab surface, independently of selectable text.
+  const padding = (await target.boundingBox())!;
+  const x = padding.x + 6, y = padding.y + padding.height / 2;
   await page.mouse.move(x, y); await page.mouse.down();
   await page.mouse.move(x, y - 110, { steps: 8 }); await page.mouse.up();
   await expect.poll(async () => (await target.boundingBox())!.y).toBeLessThan(targetBefore - 50);
@@ -222,15 +221,6 @@ test('default expanded context supports real content grabbing while paragraph te
     el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - 60;
   });
   await paragraph.scrollIntoViewIfNeeded();
-  const paragraphBox = (await paragraph.boundingBox())!;
-  const paragraphScroll = await reader.evaluate(el => el.scrollTop);
-  const paragraphX = paragraphBox.x + 12, paragraphY = paragraphBox.y + paragraphBox.height / 2;
-  await page.mouse.move(paragraphX, paragraphY); await page.mouse.down({ button: 'left' });
-  await page.mouse.move(paragraphX, paragraphY - 70, { steps: 8 }); await page.mouse.up({ button: 'left' });
-  await expect.poll(() => reader.evaluate(el => el.scrollTop)).toBeGreaterThan(paragraphScroll + 40);
-  expect(Math.abs((await card.boundingBox())!.y - cardBefore.y)).toBeLessThan(3);
-
-  await paragraph.scrollIntoViewIfNeeded();
   const text = await paragraph.evaluate(el => {
     el.ownerDocument.getSelection()?.removeAllRanges();
     const range = el.ownerDocument.createRange(); range.selectNodeContents(el);
@@ -238,12 +228,13 @@ test('default expanded context supports real content grabbing while paragraph te
     return { left: box.left, right: box.right, y: box.top + box.height / 2 };
   });
   const scrollBefore = await reader.evaluate(el => el.scrollTop);
-  await page.keyboard.down('Shift');
   await page.mouse.move(text.left + 1, text.y); await page.mouse.down();
+  // Start vertically to catch the old gesture classifier that stole this drag.
+  await page.mouse.move(text.left + 1, text.y + 14, { steps: 2 });
   await page.mouse.move(text.right - 1, text.y, { steps: 6 }); await page.mouse.up();
-  await page.keyboard.up('Shift');
   await expect.poll(() => page.evaluate(() => document.getSelection()?.toString() ?? '')).toContain('紧邻目标');
   expect(await reader.evaluate(el => el.scrollTop)).toBe(scrollBefore);
+  expect(Math.abs((await card.boundingBox())!.y - cardBefore.y)).toBeLessThan(3);
   expect(await state(page)).toEqual(original);
 });
 

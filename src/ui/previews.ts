@@ -1,24 +1,43 @@
-import { type MarkdownView, Component, MarkdownRenderer, finishRenderMath, loadMathJax, renderMath, setIcon } from 'obsidian';
+import { type MarkdownView, Component, finishRenderMath, loadMathJax, renderMath, setIcon } from 'obsidian';
 import type { EditorView } from '@codemirror/view';
-import type { ChangeDesc } from '@codemirror/state';
+import { MapMode, type ChangeDesc } from '@codemirror/state';
 import { displayName, type DocumentIndex, type Target } from '../core/model';
 import type { NavigationTarget, PreviewReference } from '../core/headings';
-import { ContextReader } from './context-reader';
+import { ContextReader, isPanSurface } from './context-reader';
+import { previewCopyText } from './preview-copy';
+import { bindPreviewSource, previewSource, renderPreviewMarkdown } from './preview-source';
 import { focusMath } from '../core/math-preview';
 import { numberedReferencePath } from '../folder-references';
 import type ReferenceBuoysPlugin from '../main';
 import { bindTouchButton, clamp, iconButton } from './dom';
+import { attachFormulaReferenceCopy } from './formula-reference-copy';
+import { FormulaMentions } from './formula-mentions';
 
 export interface ReferenceOrigin { path: string; from: number; to: number; cm?: EditorView; view?: MarkdownView }
+class PreviewRenderComponent extends Component {
+  private retired = false;
+  unload(): void { if (this.retired) return; this.retired = true; super.unload(); }
+  register(cleanup: () => unknown): void { if (this.retired) cleanup(); else super.register(cleanup); }
+  addChild<T extends Component>(child: T): T {
+    if (this.retired) { child.unload(); return child; }
+    return super.addChild(child);
+  }
+}
 interface Preview {
   el: HTMLElement;
+  sourceElement: HTMLElement;
   body: HTMLElement;
   context: HTMLElement;
   contextButton: HTMLButtonElement;
+  mentionsButton?: HTMLButtonElement;
+  mentions?: FormulaMentions;
   reader?: ContextReader;
+  readerPath?: string;
   contextIndex?: DocumentIndex;
   bodyReady: boolean;
   component: Component;
+  pendingComponent?: PreviewRenderComponent;
+  deferredRefresh?: boolean;
   abort: AbortController;
   path: string;
   key: string;
@@ -34,10 +53,9 @@ interface Preview {
   locationEl: HTMLElement;
   pinButton: HTMLButtonElement;
   jumpButton: HTMLButtonElement;
-  formulaButton: HTMLButtonElement;
-  formulaExpanded: boolean;
   target?: NavigationTarget;
   heading: boolean;
+  headingFrom?: number;
   mobile: boolean;
   pen: boolean;
   mobilePosition?: { left: number; top: number };
@@ -50,6 +68,7 @@ interface Preview {
 export class PreviewManager {
   private cards = new Set<Preview>();
   private transient?: Preview;
+  private selecting?: Preview;
   private openTimer?: number;
   private closeTimer?: number;
   private pendingElement?: HTMLElement;
@@ -59,11 +78,12 @@ export class PreviewManager {
   constructor(private host: ReferenceBuoysPlugin) {}
 
   queue(element: HTMLElement, ref: PreviewReference, origin: ReferenceOrigin): void {
-    if (this.host.isMobile) return;
+    if (this.host.isMobile || this.selecting) return;
     this.openGeneration++;
     this.cancelOpen();
     this.cancelClose();
     if (this.transient?.key === ref.key && this.sameSource(this.transient, ref, origin)) {
+      this.transient.sourceElement = element;
       this.transient.origin = { ...origin }; return;
     }
     this.pendingElement = element;
@@ -72,12 +92,15 @@ export class PreviewManager {
       if (element.isConnected && this.pendingElement === element) void this.open(element, ref, origin);
     }, this.host.settings.hoverDelay);
   }
-  leaveSource(next?: EventTarget | null): void {
+  leaveSource(next?: EventTarget | null, keepOpenForRow?: HTMLElement): void {
     this.openGeneration++;
     this.cancelOpen();
     // Pointer events fire before their compatibility mouse events. A source mouseleave can
     // arrive after the popup's pointerenter; don't schedule a close in that case.
     if (next instanceof Element && next.closest('.reflo-preview')) { this.cancelClose(); return; }
+    // A right-sidebar dot may be a whole row away from the popup. Let the
+    // reader cross that row after opening it, without arming a hover on its title.
+    if (this.transient && keepOpenForRow?.contains(this.transient.sourceElement)) { this.cancelClose(); return; }
     this.scheduleClose();
   }
   private cancelOpen(): void { if (this.openTimer !== undefined) window.clearTimeout(this.openTimer); this.openTimer = undefined; this.pendingElement = undefined; }
@@ -86,7 +109,7 @@ export class PreviewManager {
     this.cancelClose();
     this.closeTimer = window.setTimeout(() => {
       const card = this.transient;
-      if (card?.el.matches(':hover') || card?.el.contains(card.el.ownerDocument.activeElement)) return;
+      if (card && (this.selecting === card || card.el.matches(':hover') || card.el.contains(card.el.ownerDocument.activeElement))) return;
       this.closeTransient();
     }, 280);
   }
@@ -102,12 +125,15 @@ export class PreviewManager {
     else this.closeTransient();
   }
 
-  async open(element: HTMLElement, ref: PreviewReference, origin: ReferenceOrigin): Promise<void> {
+  async open(element: HTMLElement, ref: PreviewReference, origin: ReferenceOrigin, focusPreview = false): Promise<void> {
     const generation = ++this.openGeneration;
     const path = this.targetPath(ref, origin);
     // Resolve before creating a card so a delayed lookup cannot leave a stray
     // mobile restore tab after the reader has switched notes.
-    if (ref.kind === 'heading') await this.host.getIndex(path);
+    if (ref.kind === 'heading') {
+      const index = await this.host.getIndex(path);
+      if (ref.headingFrom !== undefined && !this.host.navigationTargets(index, ref.key, ref.headingFrom).length) return;
+    }
     else await this.host.referenceTargets(origin.path, ref.key, ref.noteName);
     if (this.disposed || generation !== this.openGeneration || !element.isConnected) return;
     const mobile = this.host.isMobile;
@@ -140,7 +166,9 @@ export class PreviewManager {
     const jump = () => {
       if (card.target) {
         if (mobile) this.minimize(card);
-        void this.host.jump(card.target, this.host.originForPreview(card.origin), card.path);
+        const target = card.target.kind === 'heading' && card.target.exact && card.headingFrom !== undefined
+          ? { ...card.target, from: card.headingFrom } : card.target;
+        void this.host.jump(target, this.host.originForPreview(card.origin), card.path);
         if (!mobile && !card.pinned) this.close(card);
       }
     };
@@ -152,9 +180,11 @@ export class PreviewManager {
     context.setAttribute('role', 'region');
     context.setAttribute('aria-label', '原文上下文');
     const footer = el.createDiv({ cls: 'reflo-preview-footer' });
-    const formulaButton = footer.createEl('button', { text: '展开完整公式组', cls: 'reflo-text-button' });
-    formulaButton.hidden = true;
-    const contextButton = footer.createEl('button', { text: this.host.settings.showContext ? '收起上下文' : '展开上下文', cls: 'reflo-text-button' });
+    const mentionsButton = ref.kind === 'equation'
+      ? footer.createEl('button', { text: '引用处', cls: 'reflo-text-button reflo-mentions-toggle',
+        attr: { type: 'button', 'aria-expanded': 'false' } }) : undefined;
+    if (mentionsButton) mentionsButton.hidden = true;
+    const contextButton = footer.createEl('button', { text: this.host.settings.showContext ? '收起上下文' : '展开上下文', cls: 'reflo-text-button reflo-context-toggle' });
     const updateContextButton = () => {
       const open = card?.contextOpen ?? this.host.settings.showContext;
       contextButton.textContent = mobile ? (open ? '收起上下文' : '上下文') : (open ? '收起上下文' : '展开上下文');
@@ -169,15 +199,21 @@ export class PreviewManager {
     }
     contextButton.hidden = true;
     const component = new Component(); component.load();
-    card = { el, body, context, contextButton, component, abort, path, noteName, heading: ref.kind === 'heading', key: ref.key, origin: { ...origin },
+    card = { el, sourceElement: element, body, context, contextButton, mentionsButton, component, abort, path, noteName, heading: ref.kind === 'heading', key: ref.key, origin: { ...origin },
+      headingFrom: ref.kind === 'heading' ? ref.headingFrom : undefined,
       targetFrom: -1, pinned: false, bodyReady: false,
       contextOpen: this.host.settings.showContext, revision: 0, request: 0, contentSignature: '', nameEl, locationEl, pinButton, jumpButton,
-      formulaButton, formulaExpanded: false, mobile, pen, expanded: false, collapsed: false, active: true };
+      mobile, pen, expanded: false, collapsed: false, active: true };
     updateContextButton();
     this.cards.add(card); this.transient = card;
-    formulaButton.addEventListener('click', () => {
-      card.formulaExpanded = !card.formulaExpanded;
-      void this.render(card);
+    doc.addEventListener('selectionchange', () => this.resumeRefresh(card), { signal });
+    attachFormulaReferenceCopy(el, { app: this.host.app, sourcePath: () => card.path, destinationPath: () => {
+      const active = this.host.app.workspace.getActiveFile();
+      return active?.extension.toLowerCase() === 'md' ? active.path : card.origin.path;
+    } }, signal);
+    mentionsButton?.addEventListener('click', () => {
+      if (card.mentions) this.closeMentions(card);
+      else void this.openMentions(card);
     }, { signal });
     contextButton.addEventListener('click', () => {
       card.contextOpen = !card.contextOpen;
@@ -198,19 +234,110 @@ export class PreviewManager {
     }, { signal });
     el.addEventListener('pointerdown', () => { el.style.zIndex = String(++this.z); }, { signal });
     if (mobile) this.enableMobile(card, header);
-    else this.enableDrag(card, header);
-    this.position(card, anchor);
+    else {
+      this.enableTextSelection(card);
+      this.enableDrag(card, header);
+    }
+    const outlinePane = ref.kind === 'heading' && ref.headingFrom !== undefined
+      ? element.closest('.reflo-outline-pane')?.getBoundingClientRect() : undefined;
+    this.position(card, anchor, outlinePane);
     await this.render(card);
-    if (this.cards.has(card) && !card.pinned) this.position(card, anchor);
+    if (this.cards.has(card) && !card.pinned) {
+      this.position(card, anchor, outlinePane);
+      if (focusPreview) card.el.focus({ preventScroll: true });
+    }
   }
 
-  private position(card: Preview, anchor: DOMRect): void {
+  private enableTextSelection(card: Preview): void {
+    const { el } = card;
+    const signal = card.abort.signal;
+    const doc = el.ownerDocument;
+    // Clicking read-only text moves keyboard focus out of the source editor.
+    // Leave ordinary text selection and its clipboard formats to Chromium.
+    el.tabIndex = -1;
+    const hasSelection = () => {
+      const selection = doc.getSelection();
+      return selection && !selection.isCollapsed && el.contains(selection.anchorNode) && el.contains(selection.focusNode);
+    };
+    el.addEventListener('keydown', event => {
+      if (event.key.toLowerCase() === 'c' && (event.ctrlKey || event.metaKey)
+        && !event.altKey && !event.shiftKey && hasSelection()) event.stopPropagation();
+    }, { signal });
+    el.addEventListener('copy', event => {
+      const selection = doc.getSelection();
+      if (!hasSelection() || !selection?.rangeCount) return;
+      event.stopPropagation();
+      if (!event.clipboardData) return;
+      const range = selection.getRangeAt(0);
+      const viewport = card.contextOpen && !card.context.hidden ? card.context : card.body;
+      const markdown = previewCopyText(range, viewport);
+      if (markdown === undefined) return;
+      event.clipboardData.setData('text/plain', markdown);
+      event.preventDefault();
+    }, { signal });
+    el.addEventListener('click', event => {
+      if (event.button !== 0 || event.detail !== 1 || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+      const math = event.target instanceof Element ? event.target.closest('.reflo-copy-math') : null;
+      const selection = doc.getSelection();
+      if (!math || !previewSource(math) || !selection?.isCollapsed || math.closest('a, button')) return;
+      // Some MathJax outputs consist entirely of CSS glyphs. A click still
+      // gives the user a real, copyable selection of that one formula.
+      const range = doc.createRange(); range.selectNode(math);
+      selection.removeAllRanges(); selection.addRange(range);
+    }, { signal });
+    el.addEventListener('focusout', event => {
+      if (this.transient === card && !el.contains(event.relatedTarget as Node | null)) this.scheduleClose();
+    }, { signal });
+    let pointerId: number | undefined;
+    el.addEventListener('pointerdown', event => {
+      const target = event.target;
+      if (event.pointerType !== 'mouse' || event.button !== 0 || !(target instanceof Element)
+        || !(card.body.contains(target) || card.context.contains(target)) || isPanSurface(target)
+        || target.closest('button, input, textarea, select, [contenteditable="true"]')) return;
+      pointerId = event.pointerId;
+      this.selecting = card;
+      this.cancelOpen(); this.cancelClose();
+      card.reader?.setSelectionGesture(true);
+    }, { signal });
+    const finish = (event: Event) => {
+      if (pointerId === undefined || ('pointerId' in event && event.pointerId !== pointerId)) return;
+      pointerId = undefined;
+      if (this.selecting === card) this.selecting = undefined;
+      card.reader?.setSelectionGesture(false);
+      this.resumeRefresh(card);
+      if (this.transient === card && !el.matches(':hover')) this.scheduleClose();
+    };
+    for (const type of ['pointerup', 'pointercancel']) doc.addEventListener(type, finish, { capture: true, signal });
+    doc.defaultView?.addEventListener('blur', finish, { signal });
+  }
+
+  private hasSelection(card: Preview): boolean {
+    const selection = card.el.ownerDocument.getSelection();
+    return this.selecting === card || Boolean(selection && !selection.isCollapsed
+      && selection.anchorNode && card.el.contains(selection.anchorNode));
+  }
+  private resumeRefresh(card: Preview): void {
+    if (card.deferredRefresh && this.cards.has(card) && !this.hasSelection(card)) {
+      card.deferredRefresh = false;
+      void this.render(card);
+    }
+  }
+
+  private position(card: Preview, anchor: DOMRect, outlinePane?: DOMRect): void {
     if (card.mobile) { this.positionMobile(card); return; }
     const win = card.el.ownerDocument.defaultView!;
     const rect = card.el.getBoundingClientRect();
     const width = Math.min(rect.width, win.innerWidth - 24);
     card.el.style.maxWidth = `${win.innerWidth - 24}px`;
     card.el.style.maxHeight = `${win.innerHeight - 32}px`;
+    if (outlinePane) {
+      // Keep the outline visible while reading the popup, on either sidebar.
+      const leftRoom = outlinePane.left, rightRoom = win.innerWidth - outlinePane.right;
+      const left = rightRoom >= leftRoom ? outlinePane.right + 6 : outlinePane.left - width - 6;
+      card.el.style.left = `${clamp(left, 12, Math.max(12, win.innerWidth - width - 12))}px`;
+      card.el.style.top = `${clamp(anchor.top, 12, Math.max(12, win.innerHeight - rect.height - 12))}px`;
+      return;
+    }
     const left = clamp(anchor.left, 12, win.innerWidth - width - 12);
     const below = win.innerHeight - anchor.bottom - 14;
     const above = anchor.top - 14;
@@ -420,66 +547,94 @@ export class PreviewManager {
     const request = ++card.request;
     let index = card.heading ? await this.host.getIndex(card.path) : undefined;
     const candidates: Array<{ path: string; target: NavigationTarget }> = card.heading
-      ? this.host.navigationTargets(index, card.key).map(target => ({ path: card.path, target }))
+      ? this.host.navigationTargets(index, card.key, card.headingFrom).map(target => ({ path: card.path, target }))
       : await this.host.referenceTargets(card.origin.path, card.key, card.noteName);
     if (!this.cards.has(card) || request !== card.request) return;
     const chosen = candidates.length === 1 ? candidates[0]
       : card.el.dataset.chosen === 'true' ? candidates.find(c => c.path === card.path && c.target.from === card.targetFrom) : undefined;
     if (chosen && !card.heading) index = await this.host.getIndex(chosen.path);
     if (!this.cards.has(card) || request !== card.request) return;
+    if (card.mentionsButton) card.mentionsButton.hidden = chosen?.target.kind !== 'equation';
+    if (card.mentions && (!chosen || chosen.path !== card.path || chosen.target.from !== card.targetFrom)) this.closeMentions(card);
+    if (chosen) card.mentions?.updateTargetFrom(chosen.target.from);
     const contextIndex = chosen && card.contextOpen ? index : undefined;
     // In the reader the heading is the anchor. Its section body belongs to the
     // following pages, including subsections and the next chapter.
     const markdown = (target: NavigationTarget) => target.kind === 'heading' && contextIndex
       ? contextIndex.source.slice(target.focus.from, target.focus.to) : target.markdown;
-    const signature = JSON.stringify([chosen?.path ?? card.path, candidates.map(({ path, target: t }) => [path, t.from, markdown(t), t.caption, t.heading]), card.formulaExpanded]);
+    // Source positions change while typing above a target; its visible content
+    // does not. Only the ambiguous chooser needs positions in its signature.
+    const signature = JSON.stringify([chosen?.path ?? card.path,
+      (chosen ? [chosen] : candidates).map(({ path, target: t }) => [path, chosen ? null : t.from, markdown(t), t.caption, t.heading]),
+      Boolean(contextIndex && chosen?.target.math)]);
     if (signature === card.contentSignature) {
-      if (card.contextIndex !== contextIndex) {
+      card.pendingComponent?.unload(); card.pendingComponent = undefined;
+      card.revision++;
+      if (chosen) { card.path = chosen.path; card.target = chosen.target; card.targetFrom = chosen.target.from; }
+      card.contextIndex = contextIndex;
+      if (card.bodyReady) await this.updateReader(card);
+      return;
+    }
+    const contextChanged = Boolean(card.contextIndex) !== card.contextOpen;
+    if (card.bodyReady && !contextChanged && this.hasSelection(card)) {
+      card.deferredRefresh = true;
+      // Context outside the selection may still follow edits while the selected
+      // target stays copyable until the reader releases their selection.
+      if (chosen && chosen.path === card.path && contextIndex && card.reader) {
+        card.target = chosen.target; card.targetFrom = chosen.target.from;
         card.contextIndex = contextIndex;
-        if (card.bodyReady) await this.updateReader(card);
+        await this.updateReader(card);
       }
       return;
     }
-    card.reader?.destroy(); card.reader = undefined;
+    card.deferredRefresh = false;
+    card.pendingComponent?.unload(); card.pendingComponent = undefined;
+    const retainReader = Boolean(card.reader && contextIndex && chosen?.path === card.readerPath);
+    if (!retainReader) { card.reader?.destroy(); card.reader = undefined; }
     card.contextIndex = contextIndex;
     if (!contextIndex) this.setContextSize(card, false);
     else if (card.heading && card.bodyReady) this.setContextSize(card, true);
-    card.contentSignature = signature;
     const revision = ++card.revision;
-    card.bodyReady = false;
-    card.component.unload(); card.component = new Component(); card.component.load();
-    if (card.heading) {
-      // A slow section render may finish after the user switches modes.
-      const body = card.body.ownerDocument.createElement('div');
-      body.className = card.body.className;
-      card.body.replaceWith(body); card.body = body;
-    } else card.body.empty();
-    card.context.empty(); card.context.hidden = true;
-    card.formulaButton.hidden = true;
+    const body = retainReader || card.heading ? card.body.ownerDocument.createElement('div') : card.body;
+    body.className = card.body.className;
+    const component = new PreviewRenderComponent(); component.load();
+    card.pendingComponent = component;
+    const current = () => revision === card.revision && request === card.request && this.cards.has(card);
+    const discard = () => { component.unload(); if (card.pendingComponent === component) card.pendingComponent = undefined; };
+    if (!retainReader) {
+      card.contentSignature = '';
+      card.bodyReady = false;
+      card.component.unload(); card.component = component;
+      if (body === card.body) body.empty();
+      else { card.body.replaceWith(body); card.body = body; }
+      card.context.empty(); card.context.hidden = true;
+    }
     card.contextButton.hidden = !chosen;
     if (card.heading && !card.mobile) card.contextButton.parentElement!.hidden = !chosen;
     card.target = undefined;
     card.jumpButton.disabled = true;
     if (!candidates.length) {
       card.locationEl.textContent = card.heading ? card.path.replace(/\.md$/, '') : card.noteName ?? '本篇笔记';
-      card.body.createDiv({ cls: 'reflo-empty-icon', text: '∅' });
-      card.body.createEl('strong', { text: card.heading ? '未找到这个章节' : '未找到这个编号' });
+      body.createDiv({ cls: 'reflo-empty-icon', text: '∅' });
+      body.createEl('strong', { text: card.heading ? '未找到这个章节' : '未找到这个编号' });
       const hint = card.noteName ? `请检查同文件夹内的笔记「${card.noteName}」及其中的编号。` : '请检查当前笔记中的编号和目标标记。';
-      card.body.createEl('p', { text: card.heading ? '检查笔记路径和章节标题是否正确，或目标是否已被删除。' : hint, cls: 'reflo-muted' });
+      body.createEl('p', { text: card.heading ? '检查笔记路径和章节标题是否正确，或目标是否已被删除。' : hint, cls: 'reflo-muted' });
+      card.contentSignature = signature; card.pendingComponent = undefined;
       return;
     }
     if (!chosen) {
       card.locationEl.textContent = `${candidates.length} 个同名编号`;
-      card.body.createEl('p', { text: '找到多个同号目标，请选择本次要查看的位置。', cls: 'reflo-muted' });
+      body.createEl('p', { text: '找到多个同号目标，请选择本次要查看的位置。', cls: 'reflo-muted' });
       for (const { path, target: option } of candidates) {
-        const button = card.body.createEl('button', { cls: 'reflo-candidate' });
+        const button = body.createEl('button', { cls: 'reflo-candidate' });
         const note = path === card.origin.path ? '' : `${path.replace(/\.md$/, '')} · `;
         button.createEl('strong', { text: `${note}${option.heading} · 第 ${option.line + 1} 行` });
         button.createSpan({ text: (option.caption || option.math || option.markdown).replace(/\s+/g, ' ').slice(0, 100) });
         button.addEventListener('click', () => {
-          card.path = path; card.targetFrom = option.from; card.el.dataset.chosen = 'true'; card.contentSignature = ''; card.formulaExpanded = false; void this.render(card);
+          card.path = path; card.targetFrom = option.from; card.el.dataset.chosen = 'true'; card.contentSignature = ''; void this.render(card);
         }, { signal: card.abort.signal });
       }
+      card.contentSignature = signature; card.pendingComponent = undefined;
       return;
     }
     const target = chosen.target;
@@ -490,64 +645,84 @@ export class PreviewManager {
     card.locationEl.textContent = card.heading ? card.path.replace(/\.md$/, '') : `${location}${(target.tagCount ?? 0) > 1 ? ' · 完整公式组' : ''}`;
     try {
       if (target.math !== undefined) {
-        const focused = focusMath(target.math, target.label);
-        card.formulaButton.hidden = !focused;
-        card.formulaButton.textContent = card.formulaExpanded ? '聚焦引用' : (card.mobile ? '完整公式' : '展开完整公式组');
-        card.formulaButton.setAttribute('aria-label', card.formulaExpanded ? '聚焦引用' : '展开完整公式组');
-        card.formulaButton.setAttribute('aria-expanded', String(card.formulaExpanded));
-        if (focused && !card.formulaExpanded) card.locationEl.textContent = `${location} · 公式节选`;
+        const focused = contextIndex ? undefined : focusMath(target.math, target.label);
+        if (focused) card.locationEl.textContent = `${location} · 公式节选`;
         await loadMathJax();
-        if (revision !== card.revision || !this.cards.has(card)) return;
-        const math = focused && !card.formulaExpanded ? focused.math : target.math;
-        card.body.appendChild(renderMath(math, true));
+        if (!current()) { discard(); return; }
+        const math = focused?.math ?? target.math;
+        const delimiter = index?.source[target.from] === '$' && !index.source.startsWith('$$', target.from) ? '$' : '$$';
+        const raw = delimiter + target.math + delimiter;
+        const appendMath = (tex: string) => {
+          const rendered = renderMath(tex, true);
+          bindPreviewSource(rendered, raw, 'math');
+          body.appendChild(rendered);
+        };
+        appendMath(math);
         await finishRenderMath();
-        if (revision !== card.revision || !this.cards.has(card)) return;
+        if (!current()) { discard(); return; }
         // A custom macro can have effects the conservative row reader cannot
         // predict. Always recover the original formula if its excerpt fails.
-        if (math !== target.math && card.body.querySelector('mjx-merror, [data-mjx-error]')) {
-          card.body.empty(); card.body.appendChild(renderMath(target.math, true));
-          card.formulaButton.hidden = true;
+        if (math !== target.math && body.querySelector('mjx-merror, [data-mjx-error]')) {
+          body.empty(); appendMath(target.math);
           card.locationEl.textContent = `${location} · 完整公式组`;
           await finishRenderMath();
-          if (revision !== card.revision || !this.cards.has(card)) return;
+          if (!current()) { discard(); return; }
         }
-        card.body.scrollTop = 0; card.body.scrollLeft = 0;
-        if ((target.tagCount ?? 0) > 1) highlightMathRow(card.body, target as Target);
+        body.scrollTop = 0; body.scrollLeft = 0;
+        if ((target.tagCount ?? 0) > 1) highlightMathRow(body, target as Target);
       } else {
-        await MarkdownRenderer.render(this.host.app, markdown(target), card.body, card.path, card.component);
-        if (revision !== card.revision || !this.cards.has(card)) return;
+        const bodyMarkdown = markdown(target);
+        await renderPreviewMarkdown(this.host.app, bodyMarkdown, body, card.path, component,
+          { index, span: { from: target.from, to: target.from + bodyMarkdown.length } });
+        if (!current()) { discard(); return; }
         const contentTarget = target.kind === 'heading' || target.kind === 'definition' || target.kind === 'theorem';
         if (!contentTarget || target.caption) {
-          const caption = card.body.createDiv({ cls: 'reflo-object-caption' });
-          if (!contentTarget) caption.createEl('strong', { text: displayName(target) });
+          const caption = body.createDiv({ cls: 'reflo-object-caption' });
+          if (!contentTarget) {
+            const label = caption.createEl('strong', { text: displayName(target) });
+            if (target.definition && index) bindPreviewSource(label, index.source.slice(target.definition.from, target.definition.to), 'reference');
+          }
           if (target.caption) {
             const description = caption.createDiv();
-            await MarkdownRenderer.render(this.host.app, target.caption, description, card.path, card.component);
+            await renderPreviewMarkdown(this.host.app, target.caption, description, card.path, component);
           }
         }
       }
     } catch (error) {
       console.error('Reference Buoys: preview rendering failed', error);
-      if (this.cards.has(card) && revision === card.revision) {
-        card.body.empty();
-        card.body.createEl('p', { text: '这个内容暂时无法渲染，仍可跳到原文查看。', cls: 'reflo-muted' });
-        card.body.createEl('pre', { text: target.math ?? markdown(target) });
+      if (current()) {
+        body.empty();
+        body.createEl('p', { text: '这个内容暂时无法渲染，仍可跳到原文查看。', cls: 'reflo-muted' });
+        body.createEl('pre', { text: target.math ?? markdown(target) });
       }
     }
-    if (!this.cards.has(card) || revision !== card.revision) return;
+    if (!current()) { discard(); return; }
+    if (retainReader) {
+      if (this.hasSelection(card)) { discard(); card.deferredRefresh = true; return; }
+      const previous = card.component;
+      card.reader!.replaceTarget(body);
+      card.body = body; card.component = component;
+      previous.unload();
+    }
+    card.pendingComponent = undefined;
+    card.contentSignature = signature;
     card.bodyReady = true;
     await this.updateReader(card);
   }
 
   private async updateReader(card: Preview): Promise<void> {
-    card.reader?.destroy(); card.reader = undefined;
-    card.context.empty(); card.context.hidden = true;
     const index = card.contextIndex;
     this.setContextSize(card, Boolean(index));
+    if (card.reader && card.readerPath === card.path && index && card.target) {
+      await card.reader.update(index, card.target.kind === 'heading' ? card.target.focus : card.target);
+      return;
+    }
+    card.reader?.destroy(); card.reader = undefined;
+    card.context.empty(); card.context.hidden = true;
     if (!index || !card.target) return;
     const anchor = card.target.kind === 'heading' ? card.target.focus : card.target;
     const reader = new ContextReader(this.host.app, card.context, card.body, index, anchor, card.path);
-    card.reader = reader;
+    card.reader = reader; card.readerPath = card.path;
     try { await reader.open(); }
     catch (error) {
       if (card.reader !== reader) return;
@@ -578,22 +753,75 @@ export class PreviewManager {
   }
 
   private targetPath(ref: PreviewReference, origin: ReferenceOrigin): string {
-    return (ref.kind === 'heading' ? this.host.headingPath(ref.linkpath, origin.path) : numberedReferencePath(origin.path, ref.noteName)) ?? '';
+    if (ref.kind !== 'heading') return numberedReferencePath(origin.path, ref.noteName) ?? '';
+    // Outline positions refer to an already resolved vault file. Looking that
+    // path up as a wikilink again could select another note with the same name.
+    if (ref.headingFrom !== undefined) return ref.linkpath || origin.path;
+    return this.host.headingPath(ref.linkpath, origin.path) ?? '';
+  }
+
+  private async openMentions(card: Preview): Promise<void> {
+    const target = card.target;
+    if (target?.kind !== 'equation' || !card.mentionsButton || card.mentions) return;
+    const panel = card.el.ownerDocument.createElement('div');
+    panel.className = 'reflo-mentions-panel';
+    card.mentionsButton.parentElement!.before(panel);
+    card.el.classList.add('has-mentions');
+    card.mentionsButton.setAttribute('aria-expanded', 'true');
+    card.mentionsButton.textContent = '返回预览';
+    const mentions = new FormulaMentions(panel, {
+      getIndex: path => this.host.getIndex(path, false),
+      siblingMarkdownPaths: path => this.host.siblingMarkdownPaths(path),
+      followMention: async hit => {
+        const success = await this.host.jump({ kind: 'mention', mention: hit }, this.host.originForPreview(card.origin), hit.path);
+        if (success && this.cards.has(card)) {
+          if (card.mobile) this.minimize(card);
+          else if (!card.pinned) this.close(card);
+        }
+        return success;
+      }
+    }, { path: card.path, key: target.key, label: target.label, from: target.from },
+    { sourcePath: card.origin.path });
+    card.mentions = mentions;
+    await mentions.open();
+    if (!this.cards.has(card) || card.mentions !== mentions) return;
+    if (card.mobile) this.positionMobile(card);
+    else if (card.pinned) this.fitPinned(card);
+    else {
+      this.position(card, card.sourceElement.getBoundingClientRect());
+      const remaining = card.el.ownerDocument.defaultView!.innerHeight - card.el.getBoundingClientRect().top - 12;
+      card.el.style.maxHeight = `${Math.max(120, remaining)}px`;
+    }
+  }
+
+  private closeMentions(card: Preview): void {
+    if (!card.mentions) return;
+    card.mentions.destroy(); card.mentions = undefined;
+    card.el.querySelector(':scope > .reflo-mentions-panel')?.remove();
+    card.el.classList.remove('has-mentions');
+    card.mentionsButton!.textContent = '引用处';
+    card.mentionsButton!.setAttribute('aria-expanded', 'false');
   }
   private sameSource(card: Preview, ref: PreviewReference, origin: ReferenceOrigin): boolean {
-    return ref.kind === 'heading' ? card.path === this.targetPath(ref, origin)
+    return ref.kind === 'heading' ? card.path === this.targetPath(ref, origin) && card.headingFrom === ref.headingFrom
       : card.origin.path === origin.path && card.noteName === ref.noteName;
   }
-  mapPositions(path: string, changes: ChangeDesc): void {
+  mapPositions(path: string, changes: ChangeDesc, source?: string): void {
     for (const card of this.cards) {
       if (card.origin.path === path) {
         card.origin.from = changes.mapPos(card.origin.from, 1);
         card.origin.to = changes.mapPos(card.origin.to, -1);
       }
       if (card.path === path && card.targetFrom >= 0) card.targetFrom = changes.mapPos(card.targetFrom, 1);
+      if (card.path === path) card.reader?.mapPositions(changes, source);
+      if (card.path === path && card.headingFrom !== undefined && card.headingFrom >= 0) {
+        card.headingFrom = changes.mapPos(card.headingFrom, 1, MapMode.TrackAfter) ?? -1;
+      }
     }
   }
-  refresh(path?: string): void { for (const card of this.cards) if (!path || !card.heading || card.path === path) void this.render(card); }
+  refresh(path?: string): void {
+    for (const card of this.cards) if (!path || card.path === path || card.origin.path === path) void this.render(card);
+  }
   setActivePath(path?: string): void {
     this.openGeneration++;
     for (const card of this.cards) {
@@ -625,8 +853,10 @@ export class PreviewManager {
   }
   private close(card: Preview): void {
     if (!this.cards.delete(card)) return;
+    if (this.selecting === card) this.selecting = undefined;
+    this.closeMentions(card);
     card.reader?.destroy(); card.reader = undefined;
-    card.revision++; card.abort.abort(); card.component.unload(); card.el.remove();
+    card.revision++; card.abort.abort(); card.pendingComponent?.unload(); card.component.unload(); card.el.remove();
     card.restoreButton?.remove();
     if (this.transient === card) this.transient = undefined;
   }

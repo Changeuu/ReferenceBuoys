@@ -8,15 +8,20 @@ import { editorExtensions, flashEffect, indexField } from './editor';
 import { DEFAULT_SETTINGS, ReferenceSettingsTab, type Settings } from './settings';
 import { ReferenceSuggest } from './suggest';
 import { PreviewManager, mathText, type ReferenceOrigin } from './ui/previews';
+import { bindPreviewSource } from './ui/preview-source';
 import { BuoyPanel } from './ui/buoys';
 import { SelectionConverter } from './conversion';
 import { loadProfiles } from './core/conversion';
 import { HeadingLinks } from './heading-links';
+import { OutlinePreviews } from './ui/outline';
 import type { HeadingReference, NavigationTarget } from './core/headings';
 import { TargetMarker } from './target-marker';
 import { MobileSelectionActions } from './ui/mobile-selection';
 import { numberedReferencePath, type LocatedTarget } from './folder-references';
 import { MobileReferenceInput, modifiedInput } from './mobile-reference-input';
+import type { FormulaMention } from './ui/formula-mentions';
+
+type JumpTarget = NavigationTarget | { kind: 'mention'; mention: FormulaMention };
 
 export default class ReferenceBuoysPlugin extends Plugin {
   readonly isMobile = Platform.isMobile;
@@ -26,6 +31,7 @@ export default class ReferenceBuoysPlugin extends Plugin {
   converter!: SelectionConverter;
   targetMarker!: TargetMarker;
   headingLinks!: HeadingLinks;
+  private outline?: OutlinePreviews;
   private mobileSelection?: MobileSelectionActions;
   private mobileReferenceInput?: MobileReferenceInput;
   private originLeaves = new Map<number, WorkspaceLeaf>();
@@ -41,6 +47,7 @@ export default class ReferenceBuoysPlugin extends Plugin {
   private nextId = 1;
   private uiTimer?: number;
   private previewsPending = false;
+  private previewPathsPending = new Set<string>();
   private disposed = false;
   private jumpGeneration = 0;
 
@@ -63,6 +70,7 @@ export default class ReferenceBuoysPlugin extends Plugin {
     this.converter = new SelectionConverter(this);
     this.targetMarker = new TargetMarker(this);
     this.headingLinks = new HeadingLinks(this);
+    if (!this.isMobile) this.outline = new OutlinePreviews(this);
     if (this.isMobile) this.mobileSelection = new MobileSelectionActions(this);
     this.addSettingTab(new ReferenceSettingsTab(this.app, this));
     this.registerEditorExtension(editorExtensions(this));
@@ -74,10 +82,12 @@ export default class ReferenceBuoysPlugin extends Plugin {
       if (editor.somethingSelected()) menu.addItem(item => item.setTitle('将选中内容设为引用目标').setIcon('bookmark-plus')
         .onClick(() => this.targetMarker.markEditor(editor)));
     }));
-    this.registerEvent(this.app.workspace.on('layout-change', () => this.refreshPanels()));
+    this.registerEvent(this.app.workspace.on('layout-change', () => { this.refreshPanels(); this.outline?.refresh(); }));
+    this.registerEvent(this.app.workspace.on('file-open', () => this.outline?.refresh()));
     this.registerEvent(this.app.workspace.on('active-leaf-change', () => {
       if (!this.isMobile) this.previews.closeTransient();
       this.previews.setActivePath(this.app.workspace.getActiveFile()?.path);
+      this.outline?.refresh();
       this.refreshPanels();
     }));
     this.registerEvent(this.app.vault.on('modify', file => { if (file instanceof TFile && file.extension === 'md') void this.externalChange(file); }));
@@ -94,7 +104,7 @@ export default class ReferenceBuoysPlugin extends Plugin {
       for (const [cm, path] of this.editors) if (path === old) this.editors.set(cm, file.path);
       for (const value of this.referenceElements.values()) if (value.path === old) value.path = file.path;
       this.pendingIndexes.clear();
-      this.previews.rename(old, file.path); this.scheduleUI(true); this.refreshPanels();
+      this.previews.rename(old, file.path); this.outline?.refresh(); this.scheduleUI(true); this.refreshPanels();
     }));
     this.registerEvent(this.app.vault.on('delete', file => {
       for (const point of this.points.get(file.path) ?? []) this.originLeaves.delete(point.id);
@@ -126,11 +136,14 @@ export default class ReferenceBuoysPlugin extends Plugin {
       const path = this.app.workspace.getActiveFile()?.path;
       if (path) this.clearBuoys(path);
     } });
-    this.app.workspace.onLayoutReady(() => { if (!this.disposed) this.refreshPanels(); });
+    this.app.workspace.onLayoutReady(() => {
+      if (!this.disposed) { this.refreshPanels(); this.outline?.refresh(); }
+    });
   }
   onunload(): void {
     this.disposed = true; this.jumpGeneration++; this.followGeneration++;
     if (this.uiTimer !== undefined) window.clearTimeout(this.uiTimer);
+    this.outline?.destroy();
     this.previews?.destroy();
     this.converter?.destroy();
     this.targetMarker?.destroy();
@@ -142,7 +155,11 @@ export default class ReferenceBuoysPlugin extends Plugin {
     this.panels.clear(); this.points.clear(); this.cache.clear(); this.pendingIndexes.clear(); this.referenceElements.clear(); this.statusGeneration++;
     this.anchorSources.clear(); this.editors.clear();
   }
-  async saveSettings(): Promise<void> { this.refreshPanels(); await this.saveData({ settings: this.settings }); }
+  async saveSettings(): Promise<void> {
+    this.refreshPanels();
+    this.outline?.refresh();
+    await this.saveData({ settings: this.settings });
+  }
 
   private insertToken(editor: Editor, text: string, cursorOffset: number): void {
     const cursor = editor.getCursor('from');
@@ -169,18 +186,18 @@ export default class ReferenceBuoysPlugin extends Plugin {
     const oldSource = update.startState.doc.toString();
     const current = this.anchorSources.get(path);
     // A second pane receives the same edit too; map each file's anchors only once.
-    if (oldPath === path && (current === undefined || current === oldSource)) this.mapPositions(path, update.changes);
+    if (oldPath === path && (current === undefined || current === oldSource)) this.mapPositions(path, update.changes, update.state.field(indexField).source);
     this.editors.set(update.view, path);
     this.cache.set(path, update.state.field(indexField));
     this.pendingIndexes.delete(path);
     this.anchorSources.set(path, update.state.doc.toString());
     this.mobileSelection?.refresh();
     this.updatePointDescriptions(path);
-    this.scheduleUI(true);
+    this.scheduleUI(path);
   }
-  private mapPositions(path: string, changes: ChangeSet): void {
+  private mapPositions(path: string, changes: ChangeSet, source?: string): void {
     for (const point of this.points.get(path) ?? []) mapReturnPoint(point, changes);
-    this.previews?.mapPositions(path, changes);
+    this.previews?.mapPositions(path, changes, source);
   }
   private updatePointDescriptions(path: string): void {
     const source = this.cache.get(path)?.source;
@@ -196,7 +213,7 @@ export default class ReferenceBuoysPlugin extends Plugin {
     if (current?.source === source) return current;
     const index = indexDocument(source); this.pendingIndexes.delete(path); this.cache.set(path, index); return index;
   }
-  async getIndex(path: string): Promise<DocumentIndex | undefined> {
+  async getIndex(path: string, retain = true): Promise<DocumentIndex | undefined> {
     if (this.disposed) return;
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) return;
@@ -208,6 +225,13 @@ export default class ReferenceBuoysPlugin extends Plugin {
     if (this.cache.has(path)) return this.cache.get(path);
     const existing = this.pendingIndexes.get(path);
     if (existing) return existing;
+    // A one-off folder lookup only needs matching passages. Keep unopened
+    // textbooks out of the long-lived preview cache.
+    if (!retain) {
+      const source = await this.app.vault.cachedRead(file);
+      if (this.disposed || this.app.vault.getAbstractFileByPath(path) !== file) return;
+      return this.cache.get(path) ?? indexDocument(source);
+    }
     const pending: Promise<DocumentIndex | undefined> = this.app.vault.cachedRead(file).then(source => {
       if (this.disposed || this.app.vault.getAbstractFileByPath(path) !== file) return undefined;
       if (this.pendingIndexes.get(path) !== pending) return this.getIndex(path);
@@ -229,7 +253,7 @@ export default class ReferenceBuoysPlugin extends Plugin {
     const before = this.cache.get(file.path);
     this.cache.delete(file.path); this.pendingIndexes.delete(file.path);
     // Files outside the folders in use need no content read or index.
-    if (!before) { this.scheduleUI(true); return; }
+    if (!before) { this.scheduleUI(file.path); return; }
     // Share the guarded read path: another modify or an editor opened during the
     // read must win over this older asynchronous request.
     const index = await this.getIndex(file.path);
@@ -238,10 +262,10 @@ export default class ReferenceBuoysPlugin extends Plugin {
     const anchorSource = this.anchorSources.get(file.path);
     if (anchorSource === undefined || anchorSource === before.source) {
       const edit = contiguousEdit(before.source, source);
-      if (edit) this.mapPositions(file.path, ChangeSet.of(edit, before.source.length));
+      if (edit) this.mapPositions(file.path, ChangeSet.of(edit, before.source.length), source);
     }
     this.anchorSources.set(file.path, source);
-    this.updatePointDescriptions(file.path); this.scheduleUI(true); this.refreshPanels();
+    this.updatePointDescriptions(file.path); this.scheduleUI(file.path); this.refreshPanels();
   }
   cmForView(view: MarkdownView): EditorView | undefined {
     return [...this.editors.keys()].find(cm => cm.dom.isConnected && view.contentEl.contains(cm.dom));
@@ -336,8 +360,12 @@ export default class ReferenceBuoysPlugin extends Plugin {
     const file = this.app.metadataCache.getFirstLinkpathDest(linkpath, sourcePath);
     return file?.extension === 'md' ? file.path : undefined;
   }
-  navigationTargets(index: DocumentIndex | undefined, key: string): NavigationTarget[] {
+  navigationTargets(index: DocumentIndex | undefined, key: string, headingFrom?: number): NavigationTarget[] {
     if (!index) return [];
+    if (headingFrom !== undefined) {
+      const heading = index.headings.find(h => h.from === headingFrom && h.key === key);
+      return heading ? [{ ...heading, exact: true }] : [];
+    }
     if (!key.startsWith('heading\u0000')) return index.byKey.get(key) ?? [];
     // Use Obsidian's heading matching rules (including nested paths and formatted headings),
     // with positions parsed from the live buffer rather than a potentially stale metadata cache.
@@ -371,16 +399,36 @@ export default class ReferenceBuoysPlugin extends Plugin {
   }
   returnPoints(): ReturnPoint[] { return [...this.points.values()].flat().sort((a, b) => a.id - b.id); }
 
-  async jump(target: NavigationTarget, origin: ReferenceOrigin, targetPath = origin.path, request?: number): Promise<void> {
-    if (this.navigating || this.disposed) return;
+  siblingMarkdownPaths(targetPath: string): string[] {
+    const file = this.app.vault.getAbstractFileByPath(targetPath);
+    if (!(file instanceof TFile) || !file.parent) return [];
+    return file.parent.children.filter((child): child is TFile =>
+      child instanceof TFile && child.extension.toLowerCase() === 'md').map(child => child.path);
+  }
+
+  async jump(target: JumpTarget, origin: ReferenceOrigin, targetPath = origin.path, request?: number): Promise<boolean> {
+    if (this.navigating || this.disposed) return false;
     const generation = request ?? ++this.followGeneration;
-    if (generation !== this.followGeneration) return;
+    if (generation !== this.followGeneration) return false;
     this.navigating = true;
-    try { await this.performJump(target, origin, targetPath, () => !this.disposed && generation === this.followGeneration); }
-    catch (error) { console.error('Reference Buoys: navigation failed', error); new Notice('无法打开目标笔记，请重试。'); }
+    try { return Boolean(await this.performJump(target, origin, targetPath, () => !this.disposed && generation === this.followGeneration)); }
+    catch (error) { console.error('Reference Buoys: navigation failed', error); new Notice('无法打开目标笔记，请重试。'); return false; }
     finally { this.navigating = false; }
   }
-  private async performJump(target: NavigationTarget, origin: ReferenceOrigin, targetPath: string, currentRequest: () => boolean): Promise<void> {
+  private resolveJumpTarget(index: DocumentIndex | undefined, target: JumpTarget) {
+    if (target.kind === 'mention') {
+      if (!index) return;
+      const hit = target.mention;
+      const ref = index.references.find(r => !r.definition && r.key === hit.key && r.from === hit.from && r.to === hit.to);
+      if (!ref || index.source.slice(ref.from, ref.to) !== hit.raw || numberedReferencePath(hit.path, ref.noteName) !== hit.targetPath) return;
+      return { kind: 'mention' as const, label: ref.label, from: ref.from, to: ref.to, focus: ref,
+        line: index.source.slice(0, ref.from).split('\n').length - 1 };
+    }
+    const candidates = this.navigationTargets(index, target.key, target.kind === 'heading' && target.exact ? target.from : undefined);
+    return candidates.length === 1 ? candidates[0] : candidates.find(t => t.from === target.from);
+  }
+
+  private async performJump(target: JumpTarget, origin: ReferenceOrigin, targetPath: string, currentRequest: () => boolean): Promise<true | void> {
     let view = this.viewForOrigin(origin);
     if (!view) {
       const file = this.app.vault.getAbstractFileByPath(origin.path);
@@ -394,10 +442,18 @@ export default class ReferenceBuoysPlugin extends Plugin {
     if (!view?.file) return;
     const index = await this.getIndex(origin.path);
     const destinationIndex = targetPath === origin.path ? index : await this.getIndex(targetPath);
-    const candidates = this.navigationTargets(destinationIndex, target.key);
-    const current = candidates.length === 1 ? candidates[0] : candidates.find(t => t.from === target.from);
+    if (target.kind === 'mention') {
+      const hit = target.mention;
+      const definitionIndex = hit.targetPath === targetPath ? destinationIndex : await this.getIndex(hit.targetPath);
+      const definitions = definitionIndex?.byKey.get(hit.key);
+      if (!definitions?.some(item => item.kind === 'equation' && (definitions.length === 1 || item.from === hit.targetFrom))) return;
+    }
+    const current = this.resolveJumpTarget(destinationIndex, target);
     if (!currentRequest() || view.file?.path !== origin.path) return;
-    if (!current || !index || !destinationIndex) { new Notice('目标已变化，请重新预览后跳转。'); return; }
+    if (!current || !index || !destinationIndex) {
+      if (target.kind !== 'mention') new Notice('目标已变化，请重新预览后跳转。');
+      return;
+    }
     const cm = view.getMode() === 'source' ? this.cmForView(view) : undefined;
     let safeFrom = Math.max(0, Math.min(origin.from, index.source.length));
     let safeTo = Math.max(safeFrom, Math.min(origin.to, index.source.length));
@@ -460,6 +516,7 @@ export default class ReferenceBuoysPlugin extends Plugin {
       const cm = destinationCM;
       // Keep the caret outside the math source so Live Preview continues rendering the formula.
       const cursor = current.kind === 'heading' ? current.focus.from
+        : current.kind === 'mention' ? current.to
         : Math.min(current.to + (destinationIndex.source[current.to] === '\n' ? 1 : 0), cm.state.doc.length);
       cm.dispatch({ selection: { anchor: cursor }, effects: [EditorView.scrollIntoView(current.focus.from, { y: 'center' }), flashEffect.of(current.focus)] });
       this.flashRendered(view, current);
@@ -470,6 +527,7 @@ export default class ReferenceBuoysPlugin extends Plugin {
     }
     this.previews.setActivePath(targetPath);
     this.refreshPanels();
+    return true;
   }
 
   async returnTo(point: ReturnPoint, preferred?: MarkdownView): Promise<void> {
@@ -530,9 +588,18 @@ export default class ReferenceBuoysPlugin extends Plugin {
       if (!this.disposed && cm.dom.isConnected) cm.dispatch({ effects: flashEffect.of(null) });
     }, 1800);
   }
-  private flashRendered(view: MarkdownView, target: NavigationTarget): void {
+  private flashRendered(view: MarkdownView, target: { kind: NavigationTarget['kind'] | 'mention'; label: string; from: number }): void {
+    const path = view.file?.path;
     window.setTimeout(() => {
-      if (this.disposed || view.file?.path === undefined) return;
+      if (this.disposed || !path || view.file?.path !== path) return;
+      if (target.kind === 'mention') {
+        for (const [element, source] of this.referenceElements) {
+          if (source.path === path && source.ref.from === target.from && view.contentEl.contains(element)) {
+            element.addClass('reflo-target-flash');
+            window.setTimeout(() => element.removeClass('reflo-target-flash'), 1800);
+          }
+        }
+      }
       if (target.kind === 'equation') {
         const match = [...view.contentEl.querySelectorAll<HTMLElement>('mjx-container')].find(el =>
           [...el.querySelectorAll('mjx-mtd, mjx-mtext')].some(t => mathText(t).replace(/[()（）\s]/g, '') === target.label));
@@ -556,15 +623,19 @@ export default class ReferenceBuoysPlugin extends Plugin {
     else this.points.clear();
     this.refreshPanels();
   }
-  private scheduleUI(previews = false): void {
-    this.previewsPending ||= previews;
+  private scheduleUI(previews: boolean | string = false): void {
+    if (typeof previews === 'string') this.previewPathsPending.add(previews);
+    else this.previewsPending ||= previews;
     if (this.uiTimer !== undefined) window.clearTimeout(this.uiTimer);
     this.uiTimer = window.setTimeout(() => {
       this.uiTimer = undefined;
       if (this.disposed) return;
-      this.refreshPanels(); if (this.previewsPending) this.previews.refresh();
+      this.refreshPanels();
+      if (this.previewsPending) this.previews.refresh();
+      else for (const path of this.previewPathsPending) this.previews.refresh(path);
       void this.refreshReferenceStatuses();
       this.previewsPending = false;
+      this.previewPathsPending.clear();
     }, 90);
   }
   private async refreshReferenceStatuses(): Promise<void> {
@@ -643,6 +714,7 @@ export default class ReferenceBuoysPlugin extends Plugin {
         const element = doc.createElement(token.definition ? 'span' : 'button');
         element.className = token.definition ? 'reflo-caption-label' : `reflo-reference reflo-${token.kind}`;
         element.textContent = token.definition ? displayName(token) : `（${displayName(token)}）`;
+        bindPreviewSource(element, match[0], 'reference');
         if (!token.definition) {
           element.setAttribute('type', 'button');
           this.bindReference(element, sourceRef, ctx.sourcePath);

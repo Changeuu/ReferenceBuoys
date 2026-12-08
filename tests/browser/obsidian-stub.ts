@@ -10,6 +10,23 @@ export class Component {
   load() {} unload() { this.cleanups.splice(0).forEach(fn => fn()); }
   register(fn: () => void) { this.cleanups.push(fn); }
 }
+interface TestKeymapHandler {
+  scope: Scope; modifiers: string | null; key: string | null;
+  func: (event: KeyboardEvent, context: any) => unknown;
+}
+/** Registration only. Tests that need keymap routing own their window listener
+ * and scope stack; other component tests keep their existing keyboard setup. */
+export class Scope {
+  keys: TestKeymapHandler[] = [];
+  constructor(public parent?: Scope) {}
+  register(modifiers: string[] | null, key: string | null, func: TestKeymapHandler['func']): TestKeymapHandler {
+    const handler = { scope: this, modifiers: modifiers?.join(',') ?? null, key, func };
+    this.keys.push(handler); return handler;
+  }
+  unregister(handler: TestKeymapHandler): void {
+    const at = this.keys.indexOf(handler); if (at >= 0) this.keys.splice(at, 1);
+  }
+}
 export class TFolder { children: Array<TFile | TFolder> = []; constructor(public path: string) {} }
 export class TFile {
   parent!: TFolder;

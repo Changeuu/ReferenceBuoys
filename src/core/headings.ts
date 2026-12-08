@@ -10,9 +10,12 @@ export interface HeadingReference extends Span {
 export interface HeadingTarget extends Omit<Target, 'kind'> {
   kind: 'heading';
   level: number;
+  /** An outline row identifies one specific occurrence, including duplicate names. */
+  exact?: true;
 }
 export type NavigationTarget = Target | HeadingTarget;
-export type PreviewReference = Pick<Reference, 'kind' | 'key' | 'label' | 'noteName'> | Pick<HeadingReference, 'kind' | 'key' | 'label' | 'linkpath'>;
+export type PreviewReference = Pick<Reference, 'kind' | 'key' | 'label' | 'noteName'>
+  | (Pick<HeadingReference, 'kind' | 'key' | 'label' | 'linkpath'> & { headingFrom?: number });
 export const headingKey = (heading: string): string => `heading\u0000${heading}`;
 
 export function parseHeadingLink(raw: string, from = 0): HeadingReference | undefined {

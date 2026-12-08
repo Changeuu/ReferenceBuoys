@@ -10,13 +10,13 @@ Existing heading links such as `[[#Energy]]` and `[[Mechanics#Energy]]` also sup
 
 Built for **Live Preview**, with manual numbering and support for sublabels such as `1.13a` and `1.13b`.
 
-**Version 0.1.17 · Early release · Windows + Android (experimental) · Obsidian 1.8.0 or later**
+**Version 1.0.0 · Windows + Android (experimental) · Obsidian 1.8.0 or later**
 
 The plugin interface and bundled example notes currently use Simplified Chinese. This guide includes the Chinese names of commands and controls so you can find them.
 
 ## Installation
 
-For the **0.1.17 local build**, use `dist/reference-buoys-0.1.17.zip` or the unpacked kit in `dist/reference-buoys-0.1.17/`. The kit's `reference-buoys` folder is ready to copy into your vault.
+For the **1.0.0 local build**, use `dist/reference-buoys-1.0.0.zip` or the unpacked kit in `dist/reference-buoys-1.0.0/`. The kit's `reference-buoys` folder is ready to copy into your vault.
 
 For published versions, download `reference-buoys-VERSION.zip` from [Releases](https://github.com/Changeuu/ReferenceBuoys/releases). GitHub's automatically generated “Source code” archives do not contain a ready-to-install plugin.
 
@@ -33,7 +33,7 @@ For published versions, download `reference-buoys-VERSION.zip` from [Releases](h
             └─ styles.css
    ```
 
-3. In Obsidian, open **Settings → Community plugins** and enable **引用浮标 · Reference Buoys**. Restart Obsidian if the plugin does not appear yet.
+3. In Obsidian, open **Settings → Community plugins** and enable **Reference Buoys**. Restart Obsidian if the plugin does not appear yet.
 4. To try the examples, copy the ZIP's `示例笔记` folder into your vault, open `引用浮标体验.md`, and switch to **Live Preview**.
 
 The release is already built; you do not need Node.js or any build commands to install it. The plugin is not yet listed in Obsidian's community plugin directory.
@@ -107,6 +107,14 @@ Use one `#` between the note name and heading, regardless of heading level. For 
 
 Try `章节引用体验.md` and its two companion notes from the example folder. If another plugin also handles heading hovers, this switch lets you choose which preview to use.
 
+### Built-in Outline previews on desktop
+
+Open Obsidian's built-in **Outline** pane. Hover a heading row to reveal a small dot at its right edge. Pause on the dot or click it to preview that section. With the keyboard, Tab to the dot and press Enter or Space. The existing heading-link previews setting also controls the dots.
+
+Moving across heading text or scrolling the Outline does not open previews. The dot is a separate preview control, so clicking the heading text keeps Obsidian's normal navigation.
+
+These previews share the existing section preview: pin a window, expand the context to read above or below the heading, or select text and press Ctrl+C (Cmd+C on macOS) to copy prose with its formulas and numbered references. Previews remain read-only.
+
 ## Formula references
 
 Use the labels you assign yourself:
@@ -128,9 +136,13 @@ References render as `（式 1.13a）` and `（式 1.13b）`, where `式` means 
 - **You control the numbering.** The plugin does not number or renumber formulas, or require extra IDs such as `eq:xxxx`.
 - If a formula block contains multiple `\tag` commands, the preview highlights the referenced row, including when unnumbered lines separate the tags.
 - Long `align` / `align*` chains (five or more rows) open as a focused excerpt: the original first row preserves the left-hand expression, followed by the referenced row and its preceding unnumbered steps. Omitted lines are marked explicitly. Trailing continuation lines are retained for the last tag.
-- Use **展开完整公式组** (Expand full formula group) and **聚焦引用** (Focus reference) to switch views. Short groups, independent equations and structures that cannot be shortened safely stay complete. Nested `cases` or `aligned` content is kept intact. Try `多编号递等式体验.md` in the example folder.
+- Expand context to read the complete derivation and surrounding text. Collapse context to return to the excerpt. Short groups, independent equations and structures that cannot be shortened safely stay complete. Nested `cases` or `aligned` content is kept intact. Try `多编号递等式体验.md` in the example folder.
 - Formulas use Obsidian's MathJax renderer and must use LaTeX syntax supported by MathJax.
 - If you change a label, update its references too. Unresolved references have a dashed underline.
+
+Click the dot beside a numbered formula in a preview to copy a reference for the active note, such as `@{1.13b}` or `@{Chapter 2}{1.13b}`. Numbered references across notes work within the same folder. Selecting text and pressing Ctrl+C still copies the underlying LaTeX.
+
+Choose **引用处** in the lower-left corner of a formula preview to read the passages that cite it. The list starts with the formula’s note and the note that opened the preview. Choose **同文件夹** to include explicit citations in sibling notes. Open a result to jump to the passage and leave a return buoy.
 
 ## Figures and tables
 
@@ -258,7 +270,7 @@ To compare two formulas, drag the first preview by its **title bar** with the pe
 
 When you select text in the editor, a small toolbar offers **转换引用** (Convert reference) and **设为目标** (Mark target). Conversion only runs when tapped. Marking a definition or theorem still opens a preview for confirmation. Each edit can be undone in one step, and conversion does not explicitly focus the editor. The toolbar disappears when there is no selection. Its × hides it for the current selection; disable **选中文字时显示引用工具** in plugin settings to turn it off entirely. Existing commands remain available in Obsidian's mobile toolbar.
 
-Mobile uses the same local mixed-label autocomplete, repeated `{n}` / `{*}` templates and template generator as desktop. Number and template fields disable automatic capitalization and correction. Long formula previews offer **完整公式** (Full formula) and **聚焦引用** (Focus reference). Explicit numbered references such as `@{Chapter 2}{2.1}` and cross-note heading links both preview on tap and open a new tab when you jump, with a return marker. The preview restore label temporarily hides while the selection toolbar is visible.
+Mobile uses the same local mixed-label autocomplete, repeated `{n}` / `{*}` templates and template generator as desktop. Number and template fields disable automatic capitalization and correction. Long formula previews show the referenced steps. Expand context to read the full group. Explicit numbered references such as `@{Chapter 2}{2.1}` and cross-note heading links both preview on tap and open a new tab when you jump, with a return marker. The preview restore label temporarily hides while the selection toolbar is visible.
 
 Android support has passed browser tests with touch input and phone-sized viewports. **Testing in Obsidian on a physical Android device is still needed.** See `手机端体验.md` in the ZIP's example folder for a short walkthrough.
 
@@ -271,12 +283,17 @@ Android support has passed browser tests with touch input and phone-sized viewpo
 | Click the pin | Keep the preview open alongside other pinned previews |
 | Drag the preview's title bar | Pin and move the window |
 | Drag a pinned window's bottom-right corner | Resize it |
-| Click **展开上下文** (Expand context) | Read from the target in a taller preview. Use the wheel, drag the scrollbar, or drag the content vertically to keep reading |
+| Click **展开上下文** (Expand context) | Read from the target in a taller preview. Use the wheel, drag the scrollbar, or drag the blank page margins vertically to keep reading |
+| Left-drag across preview text | Select across lines and paragraphs, then press Ctrl+C (Cmd+C on macOS) to copy text, formulas, and numbered references for pasting into a note. The preview remains read-only |
 | Click a reference or the preview's jump button | Jump to the source and leave a return marker |
 | Click a return marker | Restore your reading position and cursor, then remove that marker |
 | Click × beside a marker | Dismiss that marker |
 | Click **返回** (Return) | Collapse or expand the marker list |
 | Press Esc | Close the temporary preview, or a pinned preview when keyboard focus is inside it |
+
+Select a passage and press Ctrl+C or Cmd+C to copy the visible prose with its LaTeX formulas, including the original `$` or `$$` delimiters and any `\tag{...}`. Numbered references preserve their source syntax, including the destination in cross-note references such as `@fig{Chapter 2}{2.3}`. You can paste the result back into Obsidian. The preview stays read-only.
+
+To copy just one formula, click it in the preview and press Ctrl+C or Cmd+C. A focused step in a multi-tag derivation copies its entire original equation group so it can render on its own.
 
 Each return marker shows a short excerpt from where you left. An arrow indicates whether that location is above or below your current position. Hover over a marker for its section and a longer excerpt. New markers appear at the top, and you can return to any of them.
 
@@ -405,7 +422,7 @@ Adjust whether context is expanded by default, autocomplete, and conversion temp
 
 The current release targets **Windows desktop and Android (experimental), especially Live Preview**. Plain numbered references and autocomplete are local to the current note. Explicit two-brace references can name a Markdown note directly in the same folder. Heading wikilinks can name notes elsewhere in the vault and remain independent of numbered-reference syntax. Automatic numbering is not supported. iOS has not been tested.
 
-Automated tests cover parsing, context extraction, position tracking, heading section boundaries, cross-note return stacks, selected-reference conversion, template generation, definition/theorem target creation, formula overflow, multi-tag row highlighting, focused equation previews, CodeMirror widgets, and browser interactions. Earlier versions have been tried manually in Obsidian on Windows. The 0.1.17 changes and Android support still need testing in Obsidian. Browser component tests use a simplified Obsidian API stub with real CodeMirror and MathJax, so they do not replace app testing.
+Automated tests cover parsing, context extraction, position tracking, heading section boundaries, cross-note return stacks, selected-reference conversion, template generation, definition/theorem target creation, formula overflow, multi-tag row highlighting, focused equation previews, CodeMirror widgets, and browser interactions. Earlier versions have been tried manually in Obsidian on Windows. The 1.0.0 changes and Android support still need testing in Obsidian. Browser component tests use a simplified Obsidian API stub with real CodeMirror and MathJax, so they do not replace app testing.
 
 Suggested checks when trying the plugin:
 
@@ -419,6 +436,26 @@ Suggested checks when trying the plugin:
 To [report an issue](https://github.com/Changeuu/ReferenceBuoys/issues), include your Obsidian version, theme, a minimal example note, and the steps that trigger the problem. Use sample content that you are comfortable sharing.
 
 ## Changelog
+
+### 1.0.0
+
+- Copy local or qualified references from formula tags and follow citations back to the passages that use them.
+- Expand context to see the full equation group. Keep your place in the preview while editing the note.
+
+### 0.1.20
+
+- Add a small, muted preview dot to the right of each heading in the built-in desktop Outline. Pause over the dot, click it, or activate it with the keyboard to preview the section without adding a heading link.
+- Keep heading navigation and Outline scrolling unchanged. Outline previews share the existing read-only copying, pinning, and expanded context features.
+
+### 0.1.19
+
+- Preserve formulas and numbered-reference syntax when copying a mixed selection from a desktop preview with Ctrl+C or Cmd+C. Formulas are copied as complete LaTeX units with their delimiters and tags; explicit cross-note references retain their original target note names.
+- Keep ordinary text copying and read-only previews. Copying does not reconstruct every Markdown formatting detail.
+
+### 0.1.18
+
+- Select displayed text in desktop previews with an ordinary left-drag, including across lines and paragraphs, then copy it with Ctrl+C or Cmd+C. Previews remain read-only.
+- Keep context scrolling available through the wheel, scrollbar, and blank page margins; title-bar dragging still pins and moves the window.
 
 ### 0.1.17
 
