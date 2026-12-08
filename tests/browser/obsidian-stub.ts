@@ -54,10 +54,15 @@ export class Plugin extends Component {
 }
 export class PluginSettingTab { containerEl: any; constructor(..._args: any[]) {} }
 export class Setting {
-  row: HTMLElement; name: HTMLElement;
-  constructor(parent: HTMLElement) { this.row = parent.createDiv({ cls: 'setting-item' }); this.name = this.row.createSpan(); }
+  row: HTMLElement; name: HTMLElement; infoEl: HTMLElement;
+  constructor(parent: HTMLElement) {
+    this.row = parent.createDiv({ cls: 'setting-item' });
+    this.infoEl = this.row.createDiv({ cls: 'setting-item-info' });
+    this.name = this.infoEl.createDiv({ cls: 'setting-item-name' });
+  }
   setName(value: string) { this.name.textContent = value; return this; }
-  setDesc(value: string) { this.row.createEl('p', { text: value, cls: 'setting-item-description' }); return this; }
+  setHeading() { this.row.classList.add('setting-item-heading'); return this; }
+  setDesc(value: string) { this.infoEl.createEl('p', { text: value, cls: 'setting-item-description' }); return this; }
   addToggle(fn: any) {
     const input = this.row.createEl('input', { type: 'checkbox', attr: { 'aria-label': this.name.textContent! } });
     const api = { setValue(value: boolean) { input.checked = value; return api; },
@@ -170,28 +175,60 @@ export class MarkdownRenderer {
   }
 }
 
-function create(parent: HTMLElement, tag: string, options?: any) {
-  const el = parent.ownerDocument.createElement(tag);
+function create(doc: Document, tag: string, options?: any, callback?: (el: HTMLElement) => void, parent?: Node) {
+  const el = doc.createElement(tag);
   if (typeof options === 'string') el.className = options;
   else if (options) {
     if (options.cls) el.className = options.cls;
-    if (options.text) el.textContent = options.text;
+    if (options.text !== undefined) {
+      if (typeof options.text === 'string') el.textContent = options.text;
+      else el.appendChild(options.text);
+    }
     if (options.type) el.setAttribute('type', options.type);
     if (options.value !== undefined) (el as HTMLInputElement).value = options.value;
     for (const [name, value] of Object.entries(options.attr ?? {})) el.setAttribute(name, String(value));
   }
-  parent.appendChild(el); return el;
+  const destination = parent ?? options?.parent;
+  if (destination) {
+    if (options?.prepend) destination.insertBefore(el, destination.firstChild);
+    else destination.appendChild(el);
+  }
+  callback?.(el); return el;
 }
-Object.assign(HTMLElement.prototype, {
-  empty() { this.replaceChildren(); },
-  setText(text: string) { this.textContent = text; },
-  createEl(tag: string, options: any) { return create(this, tag, options); },
-  createDiv(options: any) { return create(this, 'div', options); },
-  createSpan(options: any) { return create(this, 'span', options); },
-  addClass(...classes: string[]) { this.classList.add(...classes); },
-  removeClass(...classes: string[]) { this.classList.remove(...classes); },
-  toggleClass(name: string, value: boolean) { this.classList.toggle(name, value); }
-});
+/** Match the public Obsidian helpers in each browser realm used by the fixture.
+ * Global factories stay detached; Node factories append to their owner node. */
+export function installDOMHelpers(win: Window & typeof globalThis): void {
+  const doc = win.document;
+  Object.assign(win, {
+    createEl: (tag: string, options?: any, callback?: (el: HTMLElement) => void) => create(doc, tag, options, callback),
+    createDiv: (options?: any, callback?: (el: HTMLElement) => void) => create(doc, 'div', options, callback),
+    createSpan: (options?: any, callback?: (el: HTMLElement) => void) => create(doc, 'span', options, callback),
+    createFragment: (callback?: (fragment: DocumentFragment) => void) => {
+      const fragment = doc.createDocumentFragment(); callback?.(fragment); return fragment;
+    },
+  });
+  Object.assign(win.Node.prototype, {
+    empty() { while (this.firstChild) this.removeChild(this.firstChild); },
+    instanceOf(type: { name: string }) {
+      const ownWindow = this.ownerDocument?.defaultView ?? this.defaultView ?? win;
+      const ownType = ownWindow[type.name];
+      return typeof ownType === 'function' && this instanceof ownType || this instanceof (type as any);
+    },
+    createEl(tag: string, options?: any, callback?: (el: HTMLElement) => void) { return create(this.ownerDocument ?? this, tag, options, callback, this); },
+    createDiv(options?: any, callback?: (el: HTMLElement) => void) { return create(this.ownerDocument ?? this, 'div', options, callback, this); },
+    createSpan(options?: any, callback?: (el: HTMLElement) => void) { return create(this.ownerDocument ?? this, 'span', options, callback, this); },
+  });
+  Object.assign(win.HTMLElement.prototype, {
+    setText(text: string) { this.textContent = text; },
+    setCssStyles(styles: Partial<CSSStyleDeclaration>) { Object.assign(this.style, styles); },
+    setCssProps(props: Record<string, string>) { for (const [name, value] of Object.entries(props)) this.style.setProperty(name, value); },
+    addClass(...classes: string[]) { this.classList.add(...classes); },
+    removeClass(...classes: string[]) { this.classList.remove(...classes); },
+    toggleClass(name: string, value: boolean) { this.classList.toggle(name, value); }
+  });
+}
+installDOMHelpers(window);
+Object.assign(window, { installObsidianDOMHelpers: installDOMHelpers });
 
 // Tests exercise our routing/bounds; real Obsidian supplies its own heading matcher.
 export function resolveSubpath(cache: any, subpath: string) {

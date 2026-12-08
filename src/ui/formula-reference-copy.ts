@@ -4,6 +4,7 @@ import { referenceSource } from '../core/model';
 import { numberedReferencePath } from '../folder-references';
 import { bindOutlineKeys } from './outline-keys';
 import { previewSource, type PreviewSourceBinding } from './preview-source';
+import { createDetachedEl } from './document-dom';
 
 export interface FormulaReferenceCopyOptions {
   /** The note containing the rendered formula, not the note containing its link. */
@@ -67,8 +68,8 @@ export function attachFormulaReferenceCopy(root: HTMLElement, options: FormulaRe
     const math = binding.math.getBoundingClientRect(), tag = binding.cell.getBoundingClientRect();
     // The CHTML tree is aria-hidden when assistive MathML is enabled. Keep
     // the real HTML button beside that tree, positioned against its tag cell.
-    binding.button.style.left = `${tag.right - math.left + binding.math.scrollLeft - binding.math.clientLeft + 3}px`;
-    binding.button.style.top = `${tag.top + tag.height / 2 - math.top + binding.math.scrollTop - binding.math.clientTop}px`;
+    binding.button.setCssStyles({ left: `${tag.right - math.left + binding.math.scrollLeft - binding.math.clientLeft + 3}px` });
+    binding.button.setCssStyles({ top: `${tag.top + tag.height / 2 - math.top + binding.math.scrollTop - binding.math.clientTop}px` });
   };
   const schedulePositions = () => {
     if (disposed || positionFrame !== undefined) return;
@@ -135,7 +136,7 @@ export function attachFormulaReferenceCopy(root: HTMLElement, options: FormulaRe
         const previous = bindings.get(cell);
         if (previous?.math === math && previous.label === label && math.contains(previous.button)) continue;
         if (previous) remove(previous);
-        const button = doc.createElement('button');
+        const button = createDetachedEl(doc, 'button');
         button.type = 'button'; button.className = 'reflo-formula-reference-copy';
         button.setAttribute('aria-label', `复制公式引用：${label}`);
         button.dataset.label = label;
@@ -243,15 +244,16 @@ async function writeText(doc: Document, text: string): Promise<void> {
     const clipboard = doc.defaultView?.navigator.clipboard;
     if (clipboard?.writeText) { await clipboard.writeText(text); return; }
   } catch { /* Older WebViews can still expose the native copy command. */ }
-  const input = doc.createElement('textarea');
+  const input = createDetachedEl(doc, 'textarea', { cls: 'reflo-clipboard-fallback' });
   input.value = text; input.setAttribute('readonly', ''); input.setAttribute('aria-hidden', 'true');
-  input.style.cssText = 'position:fixed;left:-10000px;top:0;opacity:0';
   const previous = doc.activeElement as HTMLElement | null;
   const selection = doc.getSelection();
   const ranges = selection ? Array.from({ length: selection.rangeCount }, (_, i) => selection.getRangeAt(i).cloneRange()) : [];
   doc.body.appendChild(input);
   try {
     input.focus({ preventScroll: true }); input.select();
+    // User-initiated write only. Older Android WebViews can reject the async
+    // Clipboard API; Obsidian has no public replacement for this fallback.
     if (!doc.execCommand('copy')) throw new Error('Copy command failed');
   } finally {
     input.remove(); previous?.focus({ preventScroll: true });

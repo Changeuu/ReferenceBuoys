@@ -4,6 +4,7 @@ import { contextPage } from '../core/context';
 import { contiguousEdit } from '../core/anchors';
 import { renderPreviewMarkdown } from './preview-source';
 import type { DocumentIndex, Span } from '../core/model';
+import { createDetachedEl, isDOMElement } from './document-dom';
 
 type Direction = 'before' | 'after';
 interface Page { span: Span; el: HTMLElement; component?: Component; target: boolean; source?: string }
@@ -44,7 +45,7 @@ class PageComponent extends Component {
  * Source offsets, rather than a giant DOM or estimated spacers, connect pages. */
 export class ContextReader {
   private readonly abort = new AbortController();
-  private readonly win: Window;
+  private readonly win: Window & typeof globalThis;
   private readonly targetPage: Page;
   private readonly parent: HTMLElement | null;
   private readonly originalTabIndex: string | null;
@@ -80,7 +81,7 @@ export class ContextReader {
     this.win = viewport.ownerDocument.defaultView!;
     this.parent = viewport.parentElement;
     this.originalTabIndex = viewport.getAttribute('tabindex');
-    const el = viewport.ownerDocument.createElement('div');
+    const el = createDetachedEl(viewport.ownerDocument, 'div');
     el.className = 'reflo-context-target';
     this.targetPage = { el, target: true, span: { from: target.from, to: target.to } };
     this.describe(this.targetPage);
@@ -194,7 +195,7 @@ export class ContextReader {
     const replacements: Array<{ page: Page; next: Page }> = [];
     try {
       for (const page of pages) {
-        const el = this.viewport.ownerDocument.createElement('div'); el.className = page.el.className;
+        const el = createDetachedEl(this.viewport.ownerDocument, 'div', { cls: page.el.className });
         const component = new PageComponent(); component.load();
         const next: Page = { el, component, target: false, span: { ...page.span },
           source: index.source.slice(page.span.from, page.span.to) };
@@ -280,7 +281,7 @@ export class ContextReader {
     for (const type of ['touchend', 'touchcancel']) this.viewport.addEventListener(type, () => { this.touchIntent = undefined; }, { passive: true, signal });
     this.viewport.addEventListener('keydown', event => {
       this.interacted = true;
-      if (event.altKey || event.ctrlKey || event.metaKey || (event.target instanceof Element
+      if (event.altKey || event.ctrlKey || event.metaKey || (isDOMElement(event.target)
         && event.target.closest('a, button, input, textarea, select, [contenteditable="true"]'))) return;
       if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey)) this.intent('before');
       else if (['ArrowDown', 'PageDown', 'End', ' '].includes(event.key)) this.intent('after');
@@ -301,8 +302,8 @@ export class ContextReader {
     this.viewport.addEventListener('selectstart', event => {
       if (this.grab?.active) event.preventDefault();
     }, { signal });
-    if (typeof ResizeObserver !== 'undefined') {
-      this.observer = new ResizeObserver(() => {
+    if (this.win.ResizeObserver) {
+      this.observer = new this.win.ResizeObserver(() => {
         if (this.disposed || !this.viewport.clientHeight) return;
         // Image/embedded-content sizes can settle after MarkdownRenderer resolves.
         // Retain the first visible block's offset unless the user has scrolled.
@@ -354,7 +355,7 @@ export class ContextReader {
     if (span === 'target') page = this.targetPage;
     else {
       if (span.to <= span.from) return false;
-      const el = this.viewport.ownerDocument.createElement('div');
+      const el = createDetachedEl(this.viewport.ownerDocument, 'div');
       el.className = 'reflo-context-page';
       const component = new PageComponent(); component.load();
       page = { el, component, span, target: false, source: this.index.source.slice(span.from, span.to) };
@@ -491,7 +492,7 @@ export class ContextReader {
       if (!this.disposed) {
         console.error('Reference Buoys: context page rendering failed', error);
         if (!this.viewport.querySelector('.reflo-context-error')) {
-          const notice = this.viewport.ownerDocument.createElement('p');
+          const notice = createDetachedEl(this.viewport.ownerDocument, 'p');
           notice.className = 'reflo-context-error'; notice.setAttribute('role', 'status');
           notice.textContent = '上下文加载失败，请收起后重新展开。'; this.viewport.appendChild(notice);
         }
@@ -508,9 +509,9 @@ export class ContextReader {
     // Anchor a visible block inside the page, so an image in an earlier block
     // of that same page can grow without pushing the reader's line away.
     for (let depth = 0; depth < 4 && !el.matches('p, h1, h2, h3, h4, h5, h6, pre, table, ul, ol, blockquote, img, mjx-container'); depth++) {
-      const child = [...el.children].find(child => child instanceof HTMLElement
+      const child = [...el.children].find(child => child.instanceOf(HTMLElement)
         && child.getBoundingClientRect().height > 0 && child.getBoundingClientRect().bottom > top + 1);
-      if (!(child instanceof HTMLElement)) break;
+      if (!child?.instanceOf(HTMLElement)) break;
       el = child;
     }
     const trail: number[] = [];
@@ -530,7 +531,7 @@ export class ContextReader {
         element = anchor.page.el;
         for (const at of anchor.trail) {
           const child = element.children[at];
-          if (!(child instanceof HTMLElement)) break;
+          if (!child?.instanceOf(HTMLElement)) break;
           element = child;
         }
       }
@@ -585,7 +586,7 @@ export class ContextReader {
     // Leave both native scrollbar gutters entirely to the browser.
     if (event.clientX < left || event.clientX >= left + this.viewport.clientWidth
       || event.clientY < top || event.clientY >= top + this.viewport.clientHeight) return;
-    const element = event.target instanceof Element ? event.target : undefined;
+    const element = isDOMElement(event.target) ? event.target : undefined;
     if (!element || !isPanSurface(element) || element.closest('a, button, input, textarea, select, summary, video, audio, [role="button"], [role="link"], [contenteditable="true"]')) return;
     this.suppressClickUntil = 0;
     this.grab = { id: event.pointerId, x: event.clientX, y: event.clientY, scroll: this.viewport.scrollTop, active: false,

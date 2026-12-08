@@ -10,13 +10,13 @@
 
 专为**实时预览**设计，保留你手动规划的编号，支持 `1.13a`、`1.13b` 等子标号。
 
-**1.0.0 · Windows + Android（试用）· Obsidian 1.8.0 或更新版本**
+**1.0.1 · Windows + Android（试用）· Obsidian 1.8.0 或更新版本**
 
 ## 安装
 
-**1.0.0 本地试用版**可使用 `dist/reference-buoys-1.0.0.zip` 或已解压的 `dist/reference-buoys-1.0.0/` 安装目录；其中的 `reference-buoys` 文件夹可以直接复制到笔记库。
+**1.0.1 本地试用版**可使用 `dist/reference-buoys-1.0.1.zip` 或已解压的 `dist/reference-buoys-1.0.1/` 安装目录。将里面的 `reference-buoys` 文件夹复制到笔记库即可。
 
-已发布版本可从 [Releases](https://github.com/Changeuu/ReferenceBuoys/releases) 下载 `reference-buoys-版本号.zip`。不要下载 GitHub 自动提供的 “Source code” 压缩包。
+安装已发布的版本时，请在对应版本的附件列表中下载插件 ZIP。[GitHub Releases](https://github.com/Changeuu/ReferenceBuoys/releases)
 
 1. 解压发布包，把里面的 **`reference-buoys` 文件夹**复制到笔记库的 `.obsidian/plugins/` 下。
 2. 最终应当能看到以下三个文件，中间不要多套一层同名文件夹：
@@ -131,7 +131,7 @@ $$
 
 正文显示为「将（式 1.13a）代入（式 1.13b）」。支持 `1.13a`、`1.13b`、`A.1` 等完整编号，保留大小写。
 
-- **编号始终由你管理。** 插件不会自动编号、改号或添加 `eq:xxxx`、块 ID 等额外标识。
+- **编号始终由你管理。** 插件直接读取你写在 `\tag{1.13a}` 里的编号。
 - 同一个公式块含多个 `\tag` 时，预览突出被引用的那一行；编号之间有连续无编号行时也能正确对应。
 - 较长的 `align` / `align*` 递等式（至少五行）默认聚焦引用段：保留起始行的左侧表达式，以及被引用行和它之前连续的无编号推导行。省略的位置会明确标出；最后一个编号之后的续行也会保留。
 - 点「展开上下文」可查看完整递等式以及前后的推导，点「收起上下文」回到节选。短公式组、包含多个独立等式或无法可靠截取的结构保留完整内容，嵌套的 `cases`、`aligned` 不会被拆开。可用示例文件夹中的「多编号递等式体验.md」试用。
@@ -156,7 +156,7 @@ $$
 参见 @fig{1.3}。
 ```
 
-也支持标准 Markdown 图片 `![说明](assets/示意图.png)`。
+也支持标准 Markdown 图片，如 `![单摆在最大位移处](assets/pendulum.png)`。
 
 ```markdown
 | 物理量 | 单位 |
@@ -416,7 +416,7 @@ $$
 
 当前版本主要面向 **Windows 桌面端、Android（试用）和实时预览模式**。普通编号引用和候选只限本篇，两组花括号的写法可以明确指定同文件夹这一层的 Markdown 笔记；章节双链保留独立语法，可以指定库中其他位置的笔记。没有自动编号。iOS 尚未测试。
 
-解析、上下文提取、位置跟踪、章节范围、跨笔记返回、选中转换、模板生成、定义/定理目标标记、公式溢出、多编号高亮、递等式聚焦预览、CodeMirror 引用组件和浏览器交互使用自动化测试验证。早期版本已在 Windows Obsidian 中手动试用；1.0.0 的改动及 Android 支持仍需在 Obsidian 中试用确认。浏览器组件测试使用简化的 Obsidian API 替身和真实 CodeMirror、MathJax，不能代替 Obsidian 实测。
+自动化测试覆盖解析、上下文提取、位置跟踪、章节范围、跨笔记返回、选中转换、模板生成、定义和定理目标、公式溢出、多编号高亮和递等式聚焦预览。浏览器组件测试使用简化的 Obsidian API 及真实的 CodeMirror、MathJax。早期版本已在 Windows Obsidian 中手动试用。1.0.1 仍待在 Windows 和 Android 的 Obsidian 中实测。
 
 建议先依次尝试：
 
@@ -430,6 +430,11 @@ $$
 如果遇到问题，请在 [Issues](https://github.com/Changeuu/ReferenceBuoys/issues) 中提供 Obsidian 版本、使用的主题、最小复现笔记，以及发生问题的操作。公式或图表内容可以换成不涉及隐私的示例。
 
 ## 更新记录
+
+### 1.0.1 更新
+
+- 在 Obsidian 1.13 及以上版本中可搜索插件设置。旧版本也可在插件设置页使用同一组控件。
+- 载入配置时保留有效的转换模板，对已损坏的设置项恢复默认值。
 
 ### 1.0.0 更新
 

@@ -12,6 +12,7 @@ import type ReferenceBuoysPlugin from '../main';
 import { bindTouchButton, clamp, iconButton } from './dom';
 import { attachFormulaReferenceCopy } from './formula-reference-copy';
 import { FormulaMentions } from './formula-mentions';
+import { createDetachedEl, isDOMElement, isDOMNode } from './document-dom';
 
 export interface ReferenceOrigin { path: string; from: number; to: number; cm?: EditorView; view?: MarkdownView }
 class PreviewRenderComponent extends Component {
@@ -97,7 +98,7 @@ export class PreviewManager {
     this.cancelOpen();
     // Pointer events fire before their compatibility mouse events. A source mouseleave can
     // arrive after the popup's pointerenter; don't schedule a close in that case.
-    if (next instanceof Element && next.closest('.reflo-preview')) { this.cancelClose(); return; }
+    if (isDOMElement(next) && next.closest('.reflo-preview')) { this.cancelClose(); return; }
     // A right-sidebar dot may be a whole row away from the popup. Let the
     // reader cross that row after opening it, without arming a hover on its title.
     if (this.transient && keepOpenForRow?.contains(this.transient.sourceElement)) { this.cancelClose(); return; }
@@ -148,8 +149,8 @@ export class PreviewManager {
     this.closeTransient();
     const doc = element.ownerDocument;
     const el = doc.body.createDiv({ cls: `reflo-preview${mobile ? ' reflo-mobile-preview' : ''}${pen ? ' reflo-pen-preview' : ''}`, attr: { role: 'dialog' } });
-    el.style.width = `${this.host.settings.previewWidth}px`;
-    el.style.zIndex = String(++this.z);
+    el.setCssStyles({ width: `${this.host.settings.previewWidth}px` });
+    el.setCssStyles({ zIndex: String(++this.z) });
     const abort = new AbortController();
     const signal = abort.signal;
     const header = el.createDiv({ cls: 'reflo-preview-header' });
@@ -232,7 +233,7 @@ export class PreviewManager {
         else { this.close(card); element.focus(); }
       }
     }, { signal });
-    el.addEventListener('pointerdown', () => { el.style.zIndex = String(++this.z); }, { signal });
+    el.addEventListener('pointerdown', () => { el.setCssStyles({ zIndex: String(++this.z) }); }, { signal });
     if (mobile) this.enableMobile(card, header);
     else {
       this.enableTextSelection(card);
@@ -277,7 +278,7 @@ export class PreviewManager {
     }, { signal });
     el.addEventListener('click', event => {
       if (event.button !== 0 || event.detail !== 1 || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
-      const math = event.target instanceof Element ? event.target.closest('.reflo-copy-math') : null;
+      const math = isDOMElement(event.target) ? event.target.closest('.reflo-copy-math') : null;
       const selection = doc.getSelection();
       if (!math || !previewSource(math) || !selection?.isCollapsed || math.closest('a, button')) return;
       // Some MathJax outputs consist entirely of CSS glyphs. A click still
@@ -291,7 +292,7 @@ export class PreviewManager {
     let pointerId: number | undefined;
     el.addEventListener('pointerdown', event => {
       const target = event.target;
-      if (event.pointerType !== 'mouse' || event.button !== 0 || !(target instanceof Element)
+      if (event.pointerType !== 'mouse' || event.button !== 0 || !isDOMElement(target)
         || !(card.body.contains(target) || card.context.contains(target)) || isPanSurface(target)
         || target.closest('button, input, textarea, select, [contenteditable="true"]')) return;
       pointerId = event.pointerId;
@@ -328,14 +329,14 @@ export class PreviewManager {
     const win = card.el.ownerDocument.defaultView!;
     const rect = card.el.getBoundingClientRect();
     const width = Math.min(rect.width, win.innerWidth - 24);
-    card.el.style.maxWidth = `${win.innerWidth - 24}px`;
-    card.el.style.maxHeight = `${win.innerHeight - 32}px`;
+    card.el.setCssStyles({ maxWidth: `${win.innerWidth - 24}px` });
+    card.el.setCssStyles({ maxHeight: `${win.innerHeight - 32}px` });
     if (outlinePane) {
       // Keep the outline visible while reading the popup, on either sidebar.
       const leftRoom = outlinePane.left, rightRoom = win.innerWidth - outlinePane.right;
       const left = rightRoom >= leftRoom ? outlinePane.right + 6 : outlinePane.left - width - 6;
-      card.el.style.left = `${clamp(left, 12, Math.max(12, win.innerWidth - width - 12))}px`;
-      card.el.style.top = `${clamp(anchor.top, 12, Math.max(12, win.innerHeight - rect.height - 12))}px`;
+      card.el.setCssStyles({ left: `${clamp(left, 12, Math.max(12, win.innerWidth - width - 12))}px` });
+      card.el.setCssStyles({ top: `${clamp(anchor.top, 12, Math.max(12, win.innerHeight - rect.height - 12))}px` });
       return;
     }
     const left = clamp(anchor.left, 12, win.innerWidth - width - 12);
@@ -343,20 +344,20 @@ export class PreviewManager {
     const above = anchor.top - 14;
     if (card.el.classList.contains('has-context')) {
       const preferred = below >= rect.height || below >= above ? anchor.bottom + 9 : anchor.top - rect.height - 9;
-      card.el.style.left = `${left}px`;
-      card.el.style.top = `${clamp(preferred, 12, Math.max(12, win.innerHeight - rect.height - 12))}px`;
+      card.el.setCssStyles({ left: `${left}px` });
+      card.el.setCssStyles({ top: `${clamp(preferred, 12, Math.max(12, win.innerHeight - rect.height - 12))}px` });
       return;
     }
     let top: number;
     if (rect.height <= below || below >= above) {
       top = anchor.bottom + 9;
-      card.el.style.maxHeight = `${Math.max(150, below - 12)}px`;
+      card.el.setCssStyles({ maxHeight: `${Math.max(150, below - 12)}px` });
     } else {
       top = Math.max(12, anchor.top - rect.height - 9);
-      card.el.style.maxHeight = `${Math.max(150, above - 12)}px`;
+      card.el.setCssStyles({ maxHeight: `${Math.max(150, above - 12)}px` });
     }
-    card.el.style.left = `${left}px`;
-    card.el.style.top = `${clamp(top, 12, win.innerHeight - Math.min(rect.height, 180) - 12)}px`;
+    card.el.setCssStyles({ left: `${left}px` });
+    card.el.setCssStyles({ top: `${clamp(top, 12, win.innerHeight - Math.min(rect.height, 180) - 12)}px` });
   }
 
   private minimize(card: Preview): void {
@@ -385,26 +386,25 @@ export class PreviewManager {
     const cardWidth = card.pen
       ? Math.min(width - 16, width >= 700 ? Math.min(560, Math.max(320, width * .45)) : 460)
       : width - 16;
-    card.el.style.width = `${Math.max(0, cardWidth)}px`;
-    card.el.style.maxWidth = `${Math.max(0, width - 16)}px`;
-    card.el.style.maxHeight = `${Math.max(80, Math.min(height * (card.expanded ? .9 : .62), height - 100))}px`;
+    card.el.setCssStyles({ width: `${Math.max(0, cardWidth)}px` });
+    card.el.setCssStyles({ maxWidth: `${Math.max(0, width - 16)}px` });
+    card.el.setCssStyles({ maxHeight: `${Math.max(80, Math.min(height * (card.expanded ? .9 : .62), height - 100))}px` });
     card.el.classList.toggle('is-expanded', card.expanded);
     for (const element of [card.el, card.restoreButton]) if (element) {
-      element.style.setProperty('--reflo-mobile-bottom', `${bottom}px`);
+      element.setCssProps({ '--reflo-mobile-bottom': `${bottom}px` });
     }
-    if (card.restoreButton) card.restoreButton.style.left = `${left + 10}px`;
+    if (card.restoreButton) card.restoreButton.setCssStyles({ left: `${left + 10}px` });
+    card.el.classList.toggle('is-positioned', Boolean(card.mobilePosition));
     if (card.mobilePosition) {
-      card.el.style.bottom = 'auto';
       const rect = card.el.getBoundingClientRect();
       const position = card.mobilePosition;
       position.left = clamp(position.left, left + 8, Math.max(left + 8, left + width - rect.width - 8));
       position.top = clamp(position.top, top + 8, Math.max(top + 8, top + height - rect.height - 68));
-      card.el.style.left = `${position.left}px`;
-      card.el.style.top = `${position.top}px`;
+      card.el.setCssStyles({ left: `${position.left}px` });
+      card.el.setCssStyles({ top: `${position.top}px` });
     } else {
-      card.el.style.left = `${left + (width - cardWidth) / 2}px`;
-      card.el.style.top = 'auto';
-      card.el.style.bottom = '';
+      card.el.setCssStyles({ left: `${left + (width - cardWidth) / 2}px` });
+      card.el.style.removeProperty('top');
     }
   }
 
@@ -420,9 +420,9 @@ export class PreviewManager {
     card.restoreButton.addEventListener('click', () => this.restore(card), { signal });
     bindTouchButton(card.restoreButton, signal);
     doc.addEventListener('pointerdown', event => {
-      if (!card.active || card.collapsed || card.pinned || !(event.target instanceof Node)) return;
+      if (!card.active || card.collapsed || card.pinned || !isDOMNode(event.target)) return;
       if (card.el.contains(event.target) || card.restoreButton?.contains(event.target)) return;
-      if (event.target instanceof Element && event.target.closest('.reflo-reference, .reflo-preview, .reflo-mobile-preview-tab')) return;
+      if (event.target.instanceOf(Element) && event.target.closest('.reflo-reference, .reflo-preview, .reflo-mobile-preview-tab')) return;
       this.minimize(card);
     }, { capture: true, signal });
     const resize = () => this.positionMobile(card);
@@ -533,8 +533,8 @@ export class PreviewManager {
       handle.setPointerCapture(event.pointerId);
       const move = (e: PointerEvent) => {
         const win = card.el.ownerDocument.defaultView!;
-        card.el.style.left = `${clamp(e.clientX - dx, 8, win.innerWidth - card.el.offsetWidth - 8)}px`;
-        card.el.style.top = `${clamp(e.clientY - dy, 8, win.innerHeight - card.el.offsetHeight - 8)}px`;
+        card.el.setCssStyles({ left: `${clamp(e.clientX - dx, 8, win.innerWidth - card.el.offsetWidth - 8)}px` });
+        card.el.setCssStyles({ top: `${clamp(e.clientY - dy, 8, win.innerHeight - card.el.offsetHeight - 8)}px` });
       };
       const stop = () => { this.fitPinned(card); handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', stop); handle.removeEventListener('lostpointercapture', stop); };
       handle.addEventListener('pointermove', move, { signal: card.abort.signal });
@@ -595,7 +595,7 @@ export class PreviewManager {
     if (!contextIndex) this.setContextSize(card, false);
     else if (card.heading && card.bodyReady) this.setContextSize(card, true);
     const revision = ++card.revision;
-    const body = retainReader || card.heading ? card.body.ownerDocument.createElement('div') : card.body;
+    const body = retainReader || card.heading ? createDetachedEl(card.body.ownerDocument, 'div') : card.body;
     body.className = card.body.className;
     const component = new PreviewRenderComponent(); component.load();
     card.pendingComponent = component;
@@ -739,14 +739,14 @@ export class PreviewManager {
     const rect = card.el.getBoundingClientRect();
     if (open) {
       const height = Math.max(rect.height, Math.min(560, Math.max(330, rect.height + 160)));
-      card.el.style.setProperty('--reflo-reading-height', `${height}px`);
+      card.el.setCssProps({ '--reflo-reading-height': `${height}px` });
       if (!card.mobile) {
-        card.el.style.maxHeight = `${win.innerHeight - 24}px`;
-        card.el.style.top = `${clamp(rect.top, 12, Math.max(12, win.innerHeight - height - 12))}px`;
+        card.el.setCssStyles({ maxHeight: `${win.innerHeight - 24}px` });
+        card.el.setCssStyles({ top: `${clamp(rect.top, 12, Math.max(12, win.innerHeight - height - 12))}px` });
       }
     } else if (!card.mobile) {
       // A long section can fill the available space as soon as it is restored.
-      card.el.style.maxHeight = `${Math.max(120, win.innerHeight - rect.top - 12)}px`;
+      card.el.setCssStyles({ maxHeight: `${Math.max(120, win.innerHeight - rect.top - 12)}px` });
     }
     card.el.classList.toggle('has-context', open);
     if (card.mobile) this.positionMobile(card);
@@ -763,7 +763,7 @@ export class PreviewManager {
   private async openMentions(card: Preview): Promise<void> {
     const target = card.target;
     if (target?.kind !== 'equation' || !card.mentionsButton || card.mentions) return;
-    const panel = card.el.ownerDocument.createElement('div');
+    const panel = createDetachedEl(card.el.ownerDocument, 'div');
     panel.className = 'reflo-mentions-panel';
     card.mentionsButton.parentElement!.before(panel);
     card.el.classList.add('has-mentions');
@@ -790,7 +790,7 @@ export class PreviewManager {
     else {
       this.position(card, card.sourceElement.getBoundingClientRect());
       const remaining = card.el.ownerDocument.defaultView!.innerHeight - card.el.getBoundingClientRect().top - 12;
-      card.el.style.maxHeight = `${Math.max(120, remaining)}px`;
+      card.el.setCssStyles({ maxHeight: `${Math.max(120, remaining)}px` });
     }
   }
 
@@ -848,8 +848,8 @@ export class PreviewManager {
   }
   private fitPinned(card: Preview): void {
     const win = card.el.ownerDocument.defaultView!, rect = card.el.getBoundingClientRect();
-    card.el.style.maxWidth = `${Math.max(300, win.innerWidth - rect.left - 12)}px`;
-    card.el.style.maxHeight = `${Math.max(120, win.innerHeight - rect.top - 12)}px`;
+    card.el.setCssStyles({ maxWidth: `${Math.max(300, win.innerWidth - rect.left - 12)}px` });
+    card.el.setCssStyles({ maxHeight: `${Math.max(120, win.innerHeight - rect.top - 12)}px` });
   }
   private close(card: Preview): void {
     if (!this.cards.delete(card)) return;

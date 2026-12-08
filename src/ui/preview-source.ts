@@ -2,6 +2,7 @@ import { MarkdownRenderer, type App, type Component } from 'obsidian';
 import { type DocumentIndex, type Reference, type Span } from '../core/model';
 import { contextMarkdown } from '../core/context';
 import { indexDocument } from '../core/parser';
+import { createDetachedEl, createDetachedFragment } from './document-dom';
 
 export type PreviewSourceKind = 'math' | 'reference';
 export interface PreviewSourceBinding { raw: string; kind: PreviewSourceKind }
@@ -121,14 +122,14 @@ function restoreLabels(root: HTMLElement, placeholders: Map<string, Placeholder>
     }
     if (!matches.length) continue;
     matches.sort((a, b) => a.from - b.from);
-    const fragment = doc.createDocumentFragment();
+    const fragment = createDetachedFragment(doc);
     let cursor = 0;
     const literal = text.parentElement?.closest('code, pre, script, style, mjx-container');
     for (const match of matches) {
       fragment.append(doc.createTextNode(text.data.slice(cursor, match.from)));
       if (literal) fragment.append(doc.createTextNode(match.raw));
       else {
-        const label = doc.createElement('span');
+        const label = createDetachedEl(doc, 'span');
         label.textContent = match.label;
         bindPreviewSource(label, match.raw, 'reference');
         fragment.append(label);
@@ -229,8 +230,8 @@ function sourceTokens(index: DocumentIndex): Tokens {
 function destinations(source: string, excluded: Span[]): Array<Span & { referenceOnly?: boolean }> {
   const result: Array<Span & { referenceOnly?: boolean }> = [];
   for (const match of source.matchAll(/!?\[\[[^\r\n]*?\]\]|<(?:\/?[A-Za-z][\w:-]*(?=[\s/>])|[A-Za-z][\w+.-]*:)(?:[^<>"']|"[^"]*"|'[^']*')*>|\b(?:https?|mailto):[^\s<>)\]]+|^ {0,3}\[[^\]\r\n]+\]:[^\r\n]*/gm)) {
-    if (inRanges(excluded, match.index!)) continue;
-    result.push({ from: match.index!, to: match.index! + match[0].length });
+    if (inRanges(excluded, match.index)) continue;
+    result.push({ from: match.index, to: match.index + match[0].length });
   }
   const escaped = (at: number) => {
     let backslashes = 0;
@@ -239,16 +240,16 @@ function destinations(source: string, excluded: Span[]): Array<Span & { referenc
   };
   const linkKey = (label: string) => label.trim().replace(/\s+/g, ' ').toLowerCase();
   const linkDefinitions = new Set([...source.matchAll(/^ {0,3}\[([^\]\r\n]+)\]:/gm)]
-    .filter(match => !inRanges(excluded, match.index!)).map(match => linkKey(match[1])));
-  for (const match of source.matchAll(/\[([^\[\]\r\n]+)\](?:[ \t]*\[([^\[\]\r\n]*)\])?/g)) {
-    if (inRanges(excluded, match.index!) || escaped(match.index!) || source[match.index! + match[0].length] === '(') continue;
+    .filter(match => !inRanges(excluded, match.index)).map(match => linkKey(match[1])));
+  for (const match of source.matchAll(/\[([^[\]\r\n]+)\](?:[ \t]*\[([^[\]\r\n]*)\])?/g)) {
+    if (inRanges(excluded, match.index) || escaped(match.index) || source[match.index + match[0].length] === '(') continue;
     if (!linkDefinitions.has(linkKey(match[2] || match[1]))) continue;
     // A shortcut reference link uses its visible label as its destination key.
     // Keep it intact, while still allowing real math in that label to be bound.
-    result.push({ from: match.index!, to: match.index! + match[0].length, referenceOnly: true });
+    result.push({ from: match.index, to: match.index + match[0].length, referenceOnly: true });
     if (match[2]) {
-      const start = match.index! + match[0].lastIndexOf('[');
-      result.push({ from: start, to: match.index! + match[0].length });
+      const start = match.index + match[0].lastIndexOf('[');
+      result.push({ from: start, to: match.index + match[0].length });
     }
   }
   const openings: number[] = [];

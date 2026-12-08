@@ -46,7 +46,7 @@ function literalRanges(source: string): Span[] {
   if (yaml) ranges.push({ from: 0, to: source.length });
   if (fence) ranges.push({ from: fence.start, to: source.length });
   for (const match of source.matchAll(/<!--[\s\S]*?(?:-->|$)|%%[\s\S]*?(?:%%|$)/g)) {
-    if (!contains(ranges, match.index!)) ranges.push({ from: match.index!, to: match.index! + match[0].length });
+    if (!contains(ranges, match.index)) ranges.push({ from: match.index, to: match.index + match[0].length });
   }
   // CommonMark code spans may contain shorter runs of backticks.
   for (let i = 0; i < source.length; i++) {
@@ -123,11 +123,11 @@ function tagsInMath(math: string): Array<{ label: string; from: number; to: numb
   const result: Array<{ label: string; from: number; to: number }> = [];
   const comments: Span[] = [];
   for (const match of math.matchAll(/%[^\n]*/g)) {
-    if (!escaped(math, match.index!)) comments.push({ from: match.index!, to: match.index! + match[0].length });
+    if (!escaped(math, match.index)) comments.push({ from: match.index, to: match.index + match[0].length });
   }
   for (const match of math.matchAll(/\\tag\*?\s*\{/g)) {
-    if (escaped(math, match.index!) || contains(comments, match.index!)) continue;
-    const start = match.index! + match[0].length;
+    if (escaped(math, match.index) || contains(comments, match.index)) continue;
+    const start = match.index + match[0].length;
     let depth = 1, end = start;
     for (; end < math.length; end++) {
       if (escaped(math, end)) continue;
@@ -137,7 +137,7 @@ function tagsInMath(math: string): Array<{ label: string; from: number; to: numb
     // Tags are literal user-assigned labels; TeX commands inside the label are intentionally not guessed.
     const label = math.slice(start, end).trim();
     if (depth === 0 && label && !/[{}\\\n]/.test(label)) {
-      result.push({ label, from: match.index!, to: end + 1 });
+      result.push({ label, from: match.index, to: end + 1 });
     }
   }
   return result;
@@ -156,7 +156,7 @@ export function indexDocument(source: string): DocumentIndex {
   };
   const headings: Array<{ from: number; text: string }> = [];
   for (const match of source.matchAll(/^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$/gm)) {
-    if (!contains(excluded, match.index!) && !contains(mathBlocks, match.index!)) headings.push({ from: match.index!, text: match[1] });
+    if (!contains(excluded, match.index) && !contains(mathBlocks, match.index)) headings.push({ from: match.index, text: match[1] });
   }
   const headingAt = (at: number): string => headings.findLast(h => h.from <= at)?.text ?? '正文';
   const targets: Target[] = [];
@@ -181,7 +181,7 @@ export function indexDocument(source: string): DocumentIndex {
   const allExcluded = [...excluded, ...mathBlocks];
   const references: Reference[] = [];
   for (const match of source.matchAll(REFERENCE_PATTERN)) {
-    const from = match.index!;
+    const from = match.index;
     if (escaped(source, from) || allExcluded.some(r => overlaps(r, { from, to: from + match[0].length }))) continue;
     const ref = parseReference(match[0], from);
     if (!ref) continue;

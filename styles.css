@@ -30,36 +30,36 @@
   outline: 2px solid var(--interactive-accent);
   outline-offset: -2px;
 }
-.reflo-reference {
+button.reflo-reference,
+.cm-content button.reflo-reference,
+.markdown-rendered button.reflo-reference {
   --reflo-accent: var(--text-accent);
-  display: inline !important;
-  appearance: none !important;
-  background: transparent !important;
-  border: 0 !important;
-  box-shadow: none !important;
-  padding: 0 .06em !important;
-  margin: 0 !important;
-  height: auto !important;
-  min-height: 0 !important;
-  font: inherit !important;
-  line-height: inherit !important;
-  color: var(--reflo-accent) !important;
+  display: inline;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--reflo-accent) 32%, transparent);
+  box-shadow: none;
+  padding: 0 .06em;
+  margin: 0;
+  height: auto;
+  min-height: 0;
+  font: inherit;
+  line-height: inherit;
+  color: var(--reflo-accent);
   cursor: pointer;
-  border-radius: 4px !important;
-  text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--reflo-accent) 32%, transparent);
-  text-underline-offset: .22em;
-  transition: background-color 120ms, text-decoration-color 120ms;
+  border-radius: 4px;
+  transition: background-color 120ms, border-bottom-color 120ms;
 }
-.reflo-reference:hover, .reflo-reference:focus-visible {
-  background: var(--background-modifier-hover) !important;
-  text-decoration-color: var(--reflo-accent);
+button.reflo-reference:hover, button.reflo-reference:focus-visible {
+  background: var(--background-modifier-hover);
+  border-bottom-color: var(--reflo-accent);
 }
-.reflo-reference:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }
-.reflo-reference.is-missing { color: var(--text-error) !important; text-decoration-style: dashed; }
-.reflo-reference.is-ambiguous { color: var(--text-warning, #b38732) !important; text-decoration-style: dotted; }
+button.reflo-reference:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }
+button.reflo-reference.is-missing { --reflo-accent: var(--text-error); color: var(--text-error); border-bottom-style: dashed; }
+button.reflo-reference.is-ambiguous { --reflo-accent: var(--text-warning); color: var(--text-warning); border-bottom-style: dotted; }
 .reflo-caption-label { font-size: .94em; font-weight: 600; color: var(--text-muted); letter-spacing: .025em; }
-.reflo-caption-label.is-invalid { color: var(--text-error); text-decoration: underline wavy; text-underline-offset: 4px; }
+.reflo-caption-label.is-invalid { color: var(--text-error); border-bottom: 1px dashed var(--text-error); }
 .reflo-muted { color: var(--text-muted); font-size: var(--font-ui-small); }
 
 .reflo-preview {
@@ -89,15 +89,15 @@
 .reflo-preview-identity strong { font-size: 14px; font-weight: 650; }
 .reflo-preview-location { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: 11px; margin-top: 3px; }
 .reflo-preview-controls { display: flex; gap: 2px; align-items: center; }
-.reflo-icon-button { display: inline-flex !important; align-items: center; justify-content: center; width: 27px; height: 27px; padding: 5px !important; background: transparent !important; box-shadow: none !important; border: none !important; color: var(--text-muted); border-radius: 6px; flex: 0 0 auto; cursor: pointer; }
-.reflo-icon-button:hover { background: var(--background-modifier-hover) !important; color: var(--text-normal); }
-.reflo-icon-button[aria-pressed="true"] { color: var(--text-accent); background: var(--background-secondary) !important; }
+.reflo-preview .reflo-icon-button, .reflo-buoys .reflo-icon-button, .reflo-mobile-selection .reflo-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 27px; height: 27px; padding: 5px; background: transparent; box-shadow: none; border: none; color: var(--text-muted); border-radius: 6px; flex: 0 0 auto; cursor: pointer; }
+.reflo-preview .reflo-icon-button:hover, .reflo-buoys .reflo-icon-button:hover, .reflo-mobile-selection .reflo-icon-button:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+.reflo-preview .reflo-icon-button[aria-pressed="true"] { color: var(--text-accent); background: var(--background-secondary); }
 .reflo-icon-button svg { width: 15px; height: 15px; }
 .reflo-icon-button:disabled { opacity: .3; cursor: default; }
 .reflo-preview-body { padding: 20px 22px; overflow: auto; flex: 1 1 auto; min-height: 50px; overscroll-behavior: contain; font-family: var(--font-text); font-size: 16px; }
 .reflo-preview-body > :first-child { margin-top: 0; }
 .reflo-preview-body > :last-child { margin-bottom: 0; }
-.reflo-preview-body mjx-container[display="true"] { margin: .65em 0 !important; padding: 4px 0; }
+.reflo-preview .reflo-preview-body mjx-container[display="true"] { margin: .65em 0; padding: 4px 0; }
 .reflo-preview-body img { display: block; max-width: 100%; max-height: 350px; width: auto; object-fit: contain; margin: 0 auto; border-radius: 6px; }
 .reflo-preview-body .internal-embed { max-width: 100%; }
 .reflo-preview-body table { width: 100%; font-size: 13px; border-collapse: collapse; }
@@ -106,8 +106,8 @@
 .reflo-object-caption > strong { font-weight: 600; }
 .reflo-object-caption p { margin: 4px 0 0; }
 .reflo-preview-footer { padding: 9px 14px; border-top: 1px solid var(--reflo-line); display: flex; justify-content: space-between; align-items: center; gap: 12px; flex: 0 0 auto; }
-.reflo-text-button { appearance: none; background: transparent !important; border: none !important; box-shadow: none !important; padding: 2px 0 !important; height: auto; font-size: 11px; color: var(--text-muted); cursor: pointer; }
-.reflo-text-button:hover { color: var(--text-accent); }
+.reflo-preview .reflo-text-button { appearance: none; background: transparent; border: none; box-shadow: none; padding: 2px 0; height: auto; font-size: 11px; color: var(--text-muted); cursor: pointer; }
+.reflo-preview .reflo-text-button:hover { color: var(--text-accent); }
 .reflo-preview.has-context { height: var(--reflo-reading-height); }
 .reflo-preview.has-mentions > .reflo-preview-body,
 .reflo-preview.has-mentions > .reflo-preview-context,
@@ -169,28 +169,28 @@
 .reflo-context-page > :last-child { margin-bottom: .35em; }
 .reflo-context-target { background: color-mix(in srgb, var(--interactive-accent) 5%, transparent); border-inline-start: 2px solid var(--interactive-accent); }
 .reflo-context-target > .reflo-preview-body { min-height: 0; overflow: visible; overscroll-behavior: auto; }
-.reflo-preview-context mjx-container[display="true"] { margin: .65em 0 !important; }
+.reflo-preview .reflo-preview-context mjx-container[display="true"] { margin: .65em 0; }
 .reflo-context-page img { max-width: 100%; max-height: 350px; object-fit: contain; }
 .reflo-preview-context.is-grabbing, .reflo-preview-context.is-grabbing * { cursor: grabbing; user-select: none; }
 .reflo-candidate { display: flex; flex-direction: column; align-items: flex-start; width: 100%; height: auto; padding: 12px; margin: 7px 0; gap: 5px; text-align: left; white-space: normal; box-shadow: none; }
 .reflo-candidate span { color: var(--text-muted); font-size: 12px; word-break: break-word; }
 .reflo-empty-icon { color: var(--text-faint); font-size: 28px; margin-bottom: 8px; }
-.reflo-math-focus { background: color-mix(in srgb, var(--interactive-accent) 14%, transparent) !important; border-radius: 4px; outline: 2px solid color-mix(in srgb, var(--interactive-accent) 30%, transparent); outline-offset: 2px; }
+.reflo-preview .reflo-math-focus { background: color-mix(in srgb, var(--interactive-accent) 14%, transparent); border-radius: 4px; outline: 2px solid color-mix(in srgb, var(--interactive-accent) 30%, transparent); outline-offset: 2px; }
 
 .reflo-view-host { position: relative; }
 .reflo-buoys { position: absolute; bottom: 24px; right: 18px; z-index: 20; width: 276px; max-width: calc(100% - 32px); border: 1px solid var(--background-modifier-border); border-radius: 9px; background: var(--background-primary); box-shadow: 0 4px 18px rgb(0 0 0 / 10%); overflow: hidden; font-family: var(--font-interface); }
 .reflo-buoys[data-side="left"] { left: 18px; right: auto; }
-.reflo-buoys:has(.reflo-buoys-toggle[aria-expanded="false"]) { width: auto; min-width: 92px; }
+.reflo-buoys.is-collapsed { width: auto; min-width: 92px; }
 .reflo-buoys[hidden] { display: none; }
 .reflo-buoys-header { padding: 4px 6px; }
-.reflo-buoys-toggle { display: flex; align-items: center; gap: 7px; width: 100%; font-size: 11px; color: var(--text-muted); font-weight: 500; padding: 5px 6px; background: transparent !important; box-shadow: none !important; border: 0; height: auto; cursor: pointer; }
-.reflo-buoys-toggle:hover { color: var(--text-normal); }
+.reflo-buoys .reflo-buoys-toggle { display: flex; align-items: center; gap: 7px; width: 100%; font-size: 11px; color: var(--text-muted); font-weight: 500; padding: 5px 6px; background: transparent; box-shadow: none; border: 0; height: auto; cursor: pointer; }
+.reflo-buoys .reflo-buoys-toggle:hover { color: var(--text-normal); }
 .reflo-buoys-chevron { margin-left: auto; color: var(--text-faint); }
 .reflo-count { color: var(--text-faint); font-size: 10px; font-variant-numeric: tabular-nums; }
 .reflo-buoys-list { max-height: min(35vh, 300px); overflow-y: auto; padding: 0 5px 5px; overscroll-behavior: contain; }
 .reflo-buoy { display: flex; align-items: center; border-radius: 5px; padding: 0 2px; }
 .reflo-buoy:hover { background: var(--background-modifier-hover); }
-.reflo-buoy-go { display: flex; align-items: center; gap: 7px; background: transparent !important; box-shadow: none !important; border: 0; height: auto; padding: 8px 5px; flex: 1; min-width: 0; text-align: left; cursor: pointer; }
+.reflo-buoys .reflo-buoy-go { display: flex; align-items: center; gap: 7px; background: transparent; box-shadow: none; border: 0; height: auto; padding: 8px 5px; flex: 1; min-width: 0; text-align: left; cursor: pointer; }
 .reflo-buoy-excerpt { font-size: 12px; color: var(--text-normal); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .reflo-buoy-direction { color: var(--text-muted); font-size: 13px; flex: 0 0 12px; }
 .reflo-buoy > .reflo-icon-button { width: 23px; height: 23px; color: var(--text-faint); }
@@ -202,7 +202,7 @@
 .reflo-suggestion-top strong { font-size: 13px; }
 .reflo-suggestion-top span { max-width: 180px; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; font-size: 11px; }
 .reflo-suggestion-math { min-height: 28px; max-height: 90px; overflow: hidden; font-size: .8em; margin-top: 7px; }
-.reflo-suggestion-math mjx-container { margin: 0 !important; }
+.reflo-suggestion .reflo-suggestion-math mjx-container[display="true"] { margin: 0; }
 .reflo-suggestion-caption { font-size: 11px; color: var(--text-muted); margin-top: 5px; }
 .reflo-settings-syntax { margin-top: 25px; background: var(--background-secondary); border-radius: 8px; padding: 16px; }
 .reflo-settings-syntax pre { font-size: 12px; white-space: pre-wrap; }
@@ -224,12 +224,14 @@
 
 /* Mobile controls stay compact; the surrounding note remains scrollable. */
 .reflo-mobile-preview {
+  top: auto;
   bottom: calc(var(--reflo-mobile-bottom, 60px) + env(safe-area-inset-bottom, 0px));
   min-width: 0;
   min-height: 0;
   border-radius: 14px;
   resize: none;
 }
+.reflo-mobile-preview.is-positioned { bottom: auto; }
 .reflo-mobile-preview .reflo-preview-header {
   min-height: 48px;
   gap: 8px;
@@ -370,7 +372,9 @@
   width: 100%;
   max-width: 100%;
   /* Tagged MathJax formulas set an inline min-width; keep that on the inner
-     table, but let the outer scroll viewport shrink with the note pane. */
+     table, but let the outer scroll viewport shrink with the note pane.
+     This scoped override must outrank MathJax's inline style; selector
+     specificity cannot replace it. It never applies to inline formulas. */
   min-width: 0 !important;
   overflow-x: auto;
   overflow-y: hidden;
@@ -378,26 +382,28 @@
   text-align: left;
 }
 /* Auto margins center short formulas and become zero when a formula overflows,
-   keeping its left edge reachable. MathJax's full-width layout retains the tag. */
+   keeping its left edge reachable. MathJax's full-width layout retains the tag.
+   Browser MathJax writes inline margin-left/right:0 on mjx-math, so this
+   scoped margin override also needs to outrank an external inline style. */
 :is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) mjx-container[display="true"] > mjx-math {
   display: block;
   width: max-content;
-  margin-inline: auto !important;
+  margin-inline: var(--reflo-math-margin-start, auto) var(--reflo-math-margin-end, auto) !important;
 }
 :is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) mjx-container[display="true"] > mjx-math[width="full"] {
   min-width: 100%;
 }
-:is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) mjx-container[display="true"][justify="left"] > mjx-math { margin-left: 0 !important; }
-:is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) mjx-container[display="true"][justify="right"] > mjx-math { margin-right: 0 !important; }
+:is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) mjx-container[display="true"][justify="left"] > mjx-math { --reflo-math-margin-start: 0px; }
+:is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) mjx-container[display="true"][justify="right"] > mjx-math { --reflo-math-margin-end: 0px; }
 body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) mjx-container[display="true"]::-webkit-scrollbar { height: 8px; }
 body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) mjx-container[display="true"]::-webkit-scrollbar-track { background: var(--background-secondary); border-radius: 4px; }
 body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) mjx-container[display="true"]::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb-bg, var(--text-faint)); border-radius: 4px; }
 
 /* Keep a copy point beside each real tag, outside the mathematical content. */
-.reflo-preview mjx-container.reflo-has-copy-tags {
+.reflo-preview :is(.reflo-preview-body, .reflo-preview-context) mjx-container.reflo-has-copy-tags {
   position: relative;
   box-sizing: border-box;
-  padding-inline-end: 28px !important;
+  padding-inline-end: 28px;
 }
 .reflo-preview button.reflo-formula-reference-copy {
   position: absolute;
@@ -417,8 +423,8 @@ body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdow
   font: 16px/1 var(--font-interface);
   opacity: .55;
   cursor: pointer;
-  user-select: none !important;
-  -webkit-user-select: none !important;
+  user-select: none;
+  -webkit-user-select: none;
   touch-action: manipulation;
 }
 .reflo-preview button.reflo-formula-reference-copy::before { content: '•'; }
@@ -432,5 +438,22 @@ body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdow
   outline-offset: -2px;
 }
 .reflo-preview button.reflo-formula-reference-copy.is-copied::before { content: '✓'; }
-.reflo-mobile-preview mjx-container.reflo-has-copy-tags { padding-inline-end: 34px !important; }
+.reflo-mobile-preview :is(.reflo-preview-body, .reflo-preview-context) mjx-container.reflo-has-copy-tags { padding-inline-end: 34px; }
 .reflo-mobile-preview button.reflo-formula-reference-copy { width: 28px; height: 30px; opacity: .75; }
+
+/* These offscreen helpers must participate in layout/native selection. */
+.reflo-copy-token { white-space: pre-wrap; }
+.reflo-copy-projection {
+  position: fixed;
+  left: -100000px;
+  top: 0;
+  opacity: 0;
+  pointer-events: none;
+  white-space: normal;
+}
+.reflo-clipboard-fallback {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  opacity: 0;
+}

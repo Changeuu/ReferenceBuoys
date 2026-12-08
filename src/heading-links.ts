@@ -4,6 +4,7 @@ import type { DocumentIndex } from './core/model';
 import { parseHeadingLink, type HeadingReference } from './core/headings';
 import type { ReferenceOrigin } from './ui/previews';
 import type ReferenceBuoysPlugin from './main';
+import { isDOMElement, isDOMNode } from './ui/document-dom';
 
 interface Link { el: HTMLElement; ref: HeadingReference; origin: ReferenceOrigin }
 
@@ -47,7 +48,7 @@ export class HeadingLinks {
         const link = resolve(event); if (!link) return;
         // Core Page Preview listens for the same native link hover; one preview is enough.
         event.stopPropagation();
-        if (event.relatedTarget instanceof Node && link.el.contains(event.relatedTarget)) return;
+        if (isDOMNode(event.relatedTarget) && link.el.contains(event.relatedTarget)) return;
         this.host.previews.queue(link.el, link.ref, link.origin);
       }, options);
       view.contentEl.addEventListener('pointerover', event => {
@@ -56,7 +57,7 @@ export class HeadingLinks {
       view.contentEl.addEventListener('mouseout', event => {
         if (this.host.isMobile) return;
         const link = resolve(event); if (!link) return;
-        if (event.relatedTarget instanceof Node && link.el.contains(event.relatedTarget)) return;
+        if (isDOMNode(event.relatedTarget) && link.el.contains(event.relatedTarget)) return;
         this.host.previews.leaveSource(event.relatedTarget);
       }, options);
       view.contentEl.addEventListener('focusin', event => {
@@ -103,7 +104,7 @@ export class HeadingLinks {
   }
 
   private resolve(view: MarkdownView, event: Event): Link | undefined {
-    if (!this.host.settings.headingLinks || !(event.target instanceof Element)) return;
+    if (!this.host.settings.headingLinks || !isDOMElement(event.target)) return;
     const element = event.target as HTMLElement;
     if (element.closest('.internal-embed, .reflo-preview')) return;
     if (element.closest('.cm-editor')) {

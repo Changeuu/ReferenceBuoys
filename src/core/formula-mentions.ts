@@ -76,7 +76,7 @@ export async function queryFormulaMentions(host: FormulaMentionSource, target: F
         const other = await host.getIndex(path); check(signal);
         if (other) found.set(path, mentionsInDocument(other, path, target));
         else result.unreadablePaths.push(path);
-      } catch (error) {
+      } catch {
         check(signal); result.unreadablePaths.push(path);
       }
     }

@@ -1,9 +1,9 @@
 {
   "id": "reference-buoys",
   "name": "Reference Buoys",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "minAppVersion": "1.8.0",
-  "description": "预览公式、图表和章节引用，固定对照，并通过可堆叠浮标返回阅读位置。",
+  "description": "Preview equations, figures, tables, and headings, pin them side by side, and jump back to where you were reading.",
   "author": "Changeuu",
   "isDesktopOnly": false,
   "authorUrl": "https://github.com/Changeuu"

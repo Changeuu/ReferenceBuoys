@@ -48,7 +48,8 @@ export function validReferenceNoteName(name: string): boolean {
   // internal spaces and case; don't silently turn an invalid name into another.
   return Boolean(name) && name.length <= 255 && name === name.trim()
     && name !== '.' && name !== '..' && !/[. ]$/.test(name)
-    && !/[<>:"/\\|?*{}\u0000-\u001f\u007f]/.test(name);
+    && !/[<>:"/\\|?*{}]/.test(name)
+    && ![...name].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
 }
 export function referenceSource(item: Pick<Reference, 'kind' | 'label' | 'noteName'>): string {
   const prefix = Object.entries(typedKinds).find(([, kind]) => kind === item.kind)?.[0] ?? '';

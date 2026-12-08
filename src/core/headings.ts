@@ -19,7 +19,7 @@ export type PreviewReference = Pick<Reference, 'kind' | 'key' | 'label' | 'noteN
 export const headingKey = (heading: string): string => `heading\u0000${heading}`;
 
 export function parseHeadingLink(raw: string, from = 0): HeadingReference | undefined {
-  const match = /^\[\[([^\[\]\r\n|]*?)(?:\|([^\]\r\n]*))?\]\]$/.exec(raw);
+  const match = /^\[\[([^[\]\r\n|]*?)(?:\|([^\]\r\n]*))?\]\]$/.exec(raw);
   if (!match) return;
   const hash = match[1].indexOf('#');
   if (hash < 0) return;
@@ -31,8 +31,8 @@ export function parseHeadingLink(raw: string, from = 0): HeadingReference | unde
 
 export function indexHeadingLinks(source: string, excluded: Span[]): HeadingReference[] {
   const result: HeadingReference[] = [];
-  for (const match of source.matchAll(/\[\[[^\[\]\r\n]+\]\]/g)) {
-    const from = match.index!, to = from + match[0].length;
+  for (const match of source.matchAll(/\[\[[^[\]\r\n]+\]\]/g)) {
+    const from = match.index, to = from + match[0].length;
     if (source[from - 1] === '!' || (/\\+$/.exec(source.slice(0, from))?.[0].length ?? 0) % 2
       || excluded.some(r => r.from < to && r.to > from)) continue;
     const ref = parseHeadingLink(match[0], from);

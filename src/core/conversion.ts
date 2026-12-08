@@ -1,5 +1,6 @@
 import { kindName, referenceSource, type DocumentIndex, type Span, type TargetKind } from './model';
 import { indexDocument } from './parser';
+import { isRecord } from './saved-data';
 
 export interface ConversionTemplate { pattern: string; kind: TargetKind }
 export interface ConversionProfile {
@@ -28,14 +29,21 @@ export function defaultProfiles(): ConversionProfile[] {
 const isKind = (value: unknown): value is TargetKind => typeof value === 'string' && Object.hasOwn(kindName, value);
 export function loadProfiles(raw: unknown): ConversionProfile[] {
   if (!Array.isArray(raw)) return defaultProfiles();
+  const values: unknown[] = raw;
   const seen = new Set<string>();
   const profiles: ConversionProfile[] = [];
-  for (const item of raw) {
-    if (!item || typeof item.id !== 'string' || !item.id || seen.has(item.id)) continue;
+  for (const item of values) {
+    if (!isRecord(item) || typeof item.id !== 'string' || !item.id || seen.has(item.id)) continue;
     seen.add(item.id);
+    const candidates: unknown[] = Array.isArray(item.templates) ? item.templates : [];
+    const templates: ConversionTemplate[] = [];
+    for (const template of candidates) {
+      if (isRecord(template) && typeof template.pattern === 'string' && isKind(template.kind)) {
+        templates.push({ pattern: template.pattern, kind: template.kind });
+      }
+    }
     profiles.push({ id: item.id, name: typeof item.name === 'string' ? item.name : '未命名', includePresets: item.includePresets !== false,
-      templates: Array.isArray(item.templates) ? item.templates.filter((t: any) => t && typeof t.pattern === 'string' && isKind(t.kind))
-        .map((t: ConversionTemplate) => ({ pattern: t.pattern, kind: t.kind })) : [] });
+      templates });
   }
   return profiles.length ? profiles : defaultProfiles();
 }
@@ -47,7 +55,7 @@ export function templateError(pattern: string): string | undefined {
   if (/[{}]/.test(pattern.replace(/\{(?:n|\*)\}/g, ''))) return '只支持 {n}（编号）和 {*}（忽略内容）占位符。';
 }
 
-const labelSyntax = /^[A-Za-z0-9]+(?:[.\-][A-Za-z0-9]+)*(?:\([A-Za-z0-9]+\))?$/;
+const labelSyntax = /^[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*(?:\([A-Za-z0-9]+\))?$/;
 const validLabel = (text: string) => text.length <= 100 && labelSyntax.test(text);
 const brackets: Record<string, string> = { '（': '(', '）': ')', '［': '[', '］': ']' };
 const canonical = (char: string) => brackets[char] ?? char;
@@ -200,8 +208,8 @@ export function suggestTemplate(sample: string, label: string, kind: TargetKind)
   const part = (text: string) => {
     let result = '';
     for (let i = 0; i < text.length;) {
-      if (text.startsWith(label, i) && !/[A-Za-z0-9.\-]/.test(text[i - 1] ?? '')
-        && !/[A-Za-z0-9.\-]/.test(text[i + label.length] ?? '')) { result += '{n}'; i += label.length; }
+      if (text.startsWith(label, i) && !/[A-Za-z0-9.-]/.test(text[i - 1] ?? '')
+        && !/[A-Za-z0-9.-]/.test(text[i + label.length] ?? '')) { result += '{n}'; i += label.length; }
       else result += text[i++];
     }
     return result;

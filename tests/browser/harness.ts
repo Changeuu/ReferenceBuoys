@@ -1,7 +1,7 @@
 import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView, keymap, ViewPlugin, Decoration } from '@codemirror/view';
 import { history, undo, redo } from '@codemirror/commands';
-import { MarkdownRenderer, MarkdownView, Platform, TFile, TFolder, editorInfoField, editorLivePreviewField, renderMath, finishRenderMath } from './obsidian-stub';
+import { MarkdownRenderer, MarkdownView, Platform, Setting, TFile, TFolder, editorInfoField, editorLivePreviewField, renderMath, finishRenderMath } from './obsidian-stub';
 import ReferenceBuoysPlugin from '../../src/main';
 import { ReferenceSuggest } from '../../src/suggest';
 import { renderConversionSettings } from '../../src/ui/conversion-settings';
@@ -80,7 +80,7 @@ async function boot() {
       const local = sourcePath.slice(0, sourcePath.lastIndexOf('/') + 1) + target;
       return files.get(local)?.file ?? files.get(target)?.file ?? [...files.values()].find(f => f.file.path.endsWith('/' + target))?.file;
     } },
-    workspace: { on, getLeavesOfType: () => leaves, getActiveViewOfType: () => activeLeaf.view,
+    workspace: { containerEl: document.body, on, getLeavesOfType: () => leaves, getActiveViewOfType: () => activeLeaf.view,
       getActiveFile: () => activeLeaf.view.file, setActiveLeaf: (value: any) => {
         activeLeaf = value;
         if (value.tab) for (const candidate of leaves) if (candidate.tab && candidate.view.contentEl) candidate.view.contentEl.hidden = candidate !== value;
@@ -173,9 +173,17 @@ async function boot() {
       const fresh = new ReferenceBuoysPlugin(app, { id: 'reference-buoys' } as any);
       await fresh.onload(); const settings = fresh.settings; fresh.onunload(); fresh.unload(); return settings;
     },
-    showSettings: () => {
+    showSettings: (api: 'legacy' | 'declarative' = 'legacy') => {
       const tab = new ReferenceSettingsTab(app, plugin);
-      tab.containerEl = document.body.createDiv({ cls: 'test-modal' }); tab.display();
+      tab.containerEl = document.body.createDiv({ cls: 'test-modal' });
+      if (api === 'legacy') { tab.display(); return; }
+      const definitions = tab.getSettingDefinitions();
+      for (const definition of definitions) {
+        const row = new Setting(tab.containerEl).setName(definition.name);
+        if (definition.desc) row.setDesc(definition.desc.toString());
+        definition.render(row);
+      }
+      return definitions.map(({ name, aliases }) => ({ name, aliases }));
     },
     setReadOnly: (value: boolean) => cm.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(value)) }),
     undo: () => undo(cm), redo: () => redo(cm),

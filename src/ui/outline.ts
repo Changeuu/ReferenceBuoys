@@ -4,6 +4,7 @@ import type { DocumentIndex } from '../core/model';
 import type ReferenceBuoysPlugin from '../main';
 import type { ReferenceOrigin } from './previews';
 import { bindOutlineKeys } from './outline-keys';
+import { createDetachedEl } from './document-dom';
 
 interface OutlineView {
   containerEl?: HTMLElement;
@@ -194,7 +195,7 @@ export class OutlinePreviews {
     // An unbound/sidebar view with two identical open-note outlines is ambiguous.
     const chosen = usable.length === 1 ? usable[0] : undefined;
     pane.hints = hints.join('\u0000');
-    this.apply(pane, chosen?.path, chosen?.matches ?? new Map());
+    this.apply(pane, chosen?.path, chosen?.matches ?? new Map<HTMLElement, HeadingTarget>());
   }
 
   private apply(pane: Pane, path: string | undefined, matches: Map<HTMLElement, HeadingTarget>): void {
@@ -214,7 +215,7 @@ export class OutlinePreviews {
     }
     if (!path) return;
     for (const [row, heading] of matches) if (!pane.bindings.has(row) && pane.root.contains(row)) {
-      const button = row.ownerDocument.createElement('button');
+      const button = createDetachedEl(row.ownerDocument, 'button');
       button.type = 'button'; button.className = 'reflo-outline-trigger'; button.textContent = '•'; button.draggable = false;
       button.setAttribute('aria-label', `预览章节：${rowLabel(row)}`);
       const binding: Binding = { pane, row, button, path, heading, abort: new AbortController() };
@@ -432,7 +433,7 @@ function rowLabel(row: HTMLElement): string {
 function normalize(label: string): string {
   return label.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_all, path: string, alias?: string) => alias ?? path)
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/<[^>]*>/g, '')
-    .replace(/\\([\\`*_{}\[\]()#+\-.!>])/g, '$1').replace(/[*_`~]/g, '').replace(/\s+/g, ' ').trim();
+    .replace(/\\([\\`*_{}[\]()#+\-.!>])/g, '$1').replace(/[*_`~]/g, '').replace(/\s+/g, ' ').trim();
 }
 function numberAttribute(element: HTMLElement, name: string): number | undefined {
   const value = element.getAttribute(name);

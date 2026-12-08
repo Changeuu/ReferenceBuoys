@@ -5,6 +5,7 @@ import type ReferenceBuoysPlugin from './main';
 import { indexField } from './editor';
 import { inferTarget, planTarget, targetSelection, type ContentKind, type TargetEdit, type TargetSelection } from './core/target-edit';
 import type { DocumentIndex } from './core/model';
+import { createDetachedEl } from './ui/document-dom';
 
 export class TargetMarker {
   private modal?: Modal;
@@ -76,7 +77,7 @@ class TargetMarkerModal extends Modal {
       result.textContent = `${edit.reference}${edit.wrapped ? ' · 多段内容将包入一个 Callout' : ''}`;
       code.textContent = edit.insert;
       const component = this.component = new Component(); component.load();
-      const rendered = preview.ownerDocument.createElement('div');
+      const rendered = createDetachedEl(preview.ownerDocument, 'div');
       try {
         await MarkdownRenderer.render(this.host.app, edit.markdown, rendered, this.path, component);
         if (revision === this.revision) preview.appendChild(rendered);

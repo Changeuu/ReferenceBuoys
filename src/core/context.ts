@@ -132,7 +132,7 @@ function contextIndex(index: DocumentIndex): ContextIndex {
     boundaries.add(heading.focus.from); boundaries.add(heading.focus.to);
   }
   const protectedSpans = merge(protectedRanges);
-  for (const match of source.matchAll(/\r?\n[ \t\r]*\n/g)) boundaries.add(match.index! + match[0].length);
+  for (const match of source.matchAll(/\r?\n[ \t\r]*\n/g)) boundaries.add(match.index + match[0].length);
   const sorted = [...boundaries].filter(at => {
     const range = containing(protectedSpans, at);
     return !range || at === range.from;

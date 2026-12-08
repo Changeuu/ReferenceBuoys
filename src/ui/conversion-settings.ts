@@ -13,7 +13,6 @@ export function renderConversionSettings(parent: HTMLElement, host: ReferenceBuo
   };
   const draw = () => {
     root.empty();
-    root.createEl('h3', { text: '选中转换' });
     root.createEl('p', { cls: 'setting-item-description', text: host.isMobile
       ? '选中一个完整引用，点选区工具中的“转换引用”。也可执行“转换选中的引用”命令，或将它添加到 Obsidian 移动端工具栏。'
       : '拖选一个完整引用，执行“转换选中的引用”。可在 Obsidian 的快捷键设置中绑定按键，也可以使用右键菜单。' });

@@ -45,7 +45,7 @@ export function targetSelection(source: string, range: Span, index: DocumentInde
 export function inferTarget(content: string): { kind: ContentKind; label: string } {
   const first = content.split(/\r?\n/, 1)[0].replace(/^\s*(?:>\s*)*/, '').replace(/^\[![^\]]+\][+-]?\s*/, '')
     .replace(/^#{1,6}\s+/, '').replace(/\*\*|__/g, ' ').trim();
-  const match = /^(定义|定理|Definition|Def\.?|Theorem|Thm\.?)\s*[（(]?\s*([A-Za-z0-9]+(?:[.\-][A-Za-z0-9]+)*(?:\([A-Za-z0-9]+\))?)/i.exec(first);
+  const match = /^(定义|定理|Definition|Def\.?|Theorem|Thm\.?)\s*[（(]?\s*([A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*(?:\([A-Za-z0-9]+\))?)/i.exec(first);
   const kind = match && /^(定理|Theorem|Thm)/i.test(match[1]) ? 'theorem' : 'definition';
   return { kind, label: match?.[2] ?? '' };
 }
@@ -53,7 +53,7 @@ export function inferTarget(content: string): { kind: ContentKind; label: string
 export function planTarget(source: string, selection: TargetSelection, kind: ContentKind, label: string,
   index: DocumentIndex = indexDocument(source)): TargetPlan {
   label = label.trim();
-  if (!label || label.length > 100 || !/^[A-Za-z0-9]+(?:[.\-][A-Za-z0-9]+)*(?:\([A-Za-z0-9]+\))?$/.test(label)) {
+  if (!label || label.length > 100 || !/^[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*(?:\([A-Za-z0-9]+\))?$/.test(label)) {
     return { error: '请输入完整编号，例如 1.1.1、1.13a 或 A.1。' };
   }
   if (index.byKey.has(targetKey(kind, label))) return { error: `本篇已有${kindName[kind]} ${label}，请使用其他编号或编辑已有目标。` };

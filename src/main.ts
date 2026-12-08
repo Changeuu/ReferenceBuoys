@@ -2,16 +2,16 @@ import { Plugin, Platform, resolveSubpath, type WorkspaceLeaf, MarkdownView, TFi
 import { ChangeSet } from '@codemirror/state';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
 import { indexDocument, contextExcerpt, parseReference, REFERENCE_PATTERN } from './core/parser';
-import { displayName, type DocumentIndex, type Reference, type Target } from './core/model';
+import { displayName, type DocumentIndex, type Reference } from './core/model';
 import { contiguousEdit, mapReturnPoint, type ReturnPoint } from './core/anchors';
 import { editorExtensions, flashEffect, indexField } from './editor';
-import { DEFAULT_SETTINGS, ReferenceSettingsTab, type Settings } from './settings';
+import { ReferenceSettingsTab } from './settings';
+import { loadSettings, type Settings } from './core/settings';
 import { ReferenceSuggest } from './suggest';
 import { PreviewManager, mathText, type ReferenceOrigin } from './ui/previews';
 import { bindPreviewSource } from './ui/preview-source';
 import { BuoyPanel } from './ui/buoys';
 import { SelectionConverter } from './conversion';
-import { loadProfiles } from './core/conversion';
 import { HeadingLinks } from './heading-links';
 import { OutlinePreviews } from './ui/outline';
 import type { HeadingReference, NavigationTarget } from './core/headings';
@@ -20,12 +20,13 @@ import { MobileSelectionActions } from './ui/mobile-selection';
 import { numberedReferencePath, type LocatedTarget } from './folder-references';
 import { MobileReferenceInput, modifiedInput } from './mobile-reference-input';
 import type { FormulaMention } from './ui/formula-mentions';
+import { createDetachedEl, createDetachedFragment, isDOMElement } from './ui/document-dom';
 
 type JumpTarget = NavigationTarget | { kind: 'mention'; mention: FormulaMention };
 
 export default class ReferenceBuoysPlugin extends Plugin {
   readonly isMobile = Platform.isMobile;
-  settings: Settings = { ...DEFAULT_SETTINGS };
+  settings: Settings = loadSettings(undefined);
   readonly points = new Map<string, ReturnPoint[]>();
   previews!: PreviewManager;
   converter!: SelectionConverter;
@@ -52,21 +53,11 @@ export default class ReferenceBuoysPlugin extends Plugin {
   private jumpGeneration = 0;
 
   async onload(): Promise<void> {
-    const saved = await this.loadData();
-    this.settings = { ...DEFAULT_SETTINGS, ...(saved?.settings ?? {}) };
-    this.settings.hoverDelay = Math.max(100, Math.min(900, Number(this.settings.hoverDelay) || 320));
-    this.settings.previewWidth = Math.max(320, Math.min(760, Number(this.settings.previewWidth) || 460));
-    this.settings.headingLinks = this.settings.headingLinks !== false;
-    this.settings.bodyMathScroll = this.settings.bodyMathScroll !== false;
-    this.settings.mobileSelectionActions = this.settings.mobileSelectionActions !== false;
-    this.settings.penReadingMode = this.settings.penReadingMode === true;
-    this.settings.conversionProfiles = loadProfiles(saved?.settings?.conversionProfiles);
-    if (!this.settings.conversionProfiles.some(p => p.id === this.settings.activeConversionProfile)) {
-      this.settings.activeConversionProfile = this.settings.conversionProfiles[0].id;
-    }
-    if (!['off', 'Alt', 'Control'].includes(this.settings.dragConversion)) this.settings.dragConversion = 'Alt';
+    const saved: unknown = await this.loadData();
+    this.settings = loadSettings(saved);
+    const workspaceDocument = this.app.workspace.containerEl.ownerDocument;
     this.previews = new PreviewManager(this);
-    if (this.isMobile) this.mobileReferenceInput = new MobileReferenceInput(document, () => this.settings.penReadingMode);
+    if (this.isMobile) this.mobileReferenceInput = new MobileReferenceInput(workspaceDocument, () => this.settings.penReadingMode);
     this.converter = new SelectionConverter(this);
     this.targetMarker = new TargetMarker(this);
     this.headingLinks = new HeadingLinks(this);
@@ -111,11 +102,12 @@ export default class ReferenceBuoysPlugin extends Plugin {
       this.points.delete(file.path); this.cache.delete(file.path); this.pendingIndexes.clear(); this.anchorSources.delete(file.path);
       this.scheduleUI(true); this.refreshPanels();
     }));
-    this.registerDomEvent(document, 'keydown', event => { if (event.key === 'Escape') this.previews.hideForNavigation(); });
-    this.registerDomEvent(document, 'scroll', event => {
-      if (!(event.target instanceof Element && event.target.closest('.reflo-preview'))) this.scheduleUI();
+    this.registerDomEvent(workspaceDocument, 'keydown', event => { if (event.key === 'Escape') this.previews.hideForNavigation(); });
+    this.registerDomEvent(workspaceDocument, 'scroll', event => {
+      if (!(isDOMElement(event.target) && event.target.closest('.reflo-preview'))) this.scheduleUI();
     }, true);
-    this.registerDomEvent(window, 'resize', () => this.scheduleUI());
+    const workspaceWindow = workspaceDocument.defaultView;
+    if (workspaceWindow) this.registerDomEvent(workspaceWindow, 'resize', () => this.scheduleUI());
     this.addCommand({ id: 'insert-reference', name: '插入引用 @{}', editorCallback: editor => this.insertToken(editor, '@{}', 2) });
     this.addCommand({ id: 'insert-figure-label', name: '插入图片编号标记', editorCallback: editor => this.insertToken(editor, '@#fig{}', 6) });
     this.addCommand({ id: 'insert-table-label', name: '插入表格编号标记', editorCallback: editor => this.insertToken(editor, '@#tab{}', 6) });
@@ -501,7 +493,7 @@ export default class ReferenceBuoysPlugin extends Plugin {
       }
       if (!currentRequest()) {
         if (destinationLeaf.view instanceof MarkdownView && destinationLeaf.view.file?.path === targetPath
-          && destinationLeaf !== this.app.workspace.activeLeaf) destinationLeaf.detach();
+          && destinationLeaf !== this.app.workspace.getActiveViewOfType(MarkdownView)?.leaf) destinationLeaf.detach();
         return;
       }
       if (!(destinationLeaf.view instanceof MarkdownView) || destinationLeaf.view.file?.path !== targetPath) return;
@@ -702,7 +694,7 @@ export default class ReferenceBuoysPlugin extends Plugin {
     }
     for (const textNode of nodes) {
       const text = textNode.data;
-      const fragment = doc.createDocumentFragment();
+      const fragment = createDetachedFragment(doc);
       let cursor = 0;
       for (const match of text.matchAll(REFERENCE_PATTERN)) {
         const token = parseReference(match[0]); if (!token) continue;
@@ -710,8 +702,8 @@ export default class ReferenceBuoysPlugin extends Plugin {
         const sourceRef = index.references.find(r => r.from >= searchFrom && sameReference(r)) ?? index.references.find(sameReference);
         if (!sourceRef) continue;
         searchFrom = sourceRef.to;
-        fragment.append(doc.createTextNode(text.slice(cursor, match.index!)));
-        const element = doc.createElement(token.definition ? 'span' : 'button');
+        fragment.append(doc.createTextNode(text.slice(cursor, match.index)));
+        const element = createDetachedEl(doc, token.definition ? 'span' : 'button');
         element.className = token.definition ? 'reflo-caption-label' : `reflo-reference reflo-${token.kind}`;
         element.textContent = token.definition ? displayName(token) : `（${displayName(token)}）`;
         bindPreviewSource(element, match[0], 'reference');
@@ -719,7 +711,7 @@ export default class ReferenceBuoysPlugin extends Plugin {
           element.setAttribute('type', 'button');
           this.bindReference(element, sourceRef, ctx.sourcePath);
         }
-        fragment.append(element); cursor = match.index! + match[0].length;
+        fragment.append(element); cursor = match.index + match[0].length;
       }
       if (cursor) { fragment.append(doc.createTextNode(text.slice(cursor))); textNode.replaceWith(fragment); }
     }

@@ -18,6 +18,7 @@ export class BuoyPanel {
     if (!points.length) { this.cancelLongPress(); this.root.empty(); this.root.hidden = true; this.previousSignature = ''; return; }
     this.root.hidden = false;
     this.root.dataset.side = this.host.settings.buoySide;
+    this.root.classList.toggle('is-collapsed', this.collapsed && !this.host.isMobile);
     const cm = this.host.cmForView(this.view);
     let position = 0;
     try { position = cm?.lineBlockAtHeight(cm.scrollDOM.scrollTop + (this.host.isMobile ? cm.scrollDOM.clientHeight / 2 : 0)).from ?? 0; } catch { /* An inactive pane has no layout yet. */ }

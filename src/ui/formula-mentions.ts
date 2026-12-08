@@ -24,13 +24,12 @@ export class FormulaMentions {
 
   constructor(private container: HTMLElement, private host: FormulaMentionsHost,
     private target: FormulaMentionTarget, private options: FormulaMentionsOptions = {}) {
-    const doc = container.ownerDocument;
     container.replaceChildren(); container.classList.add('reflo-formula-mentions'); container.hidden = false;
-    const header = doc.createElement('div'); header.className = 'reflo-formula-mentions-header'; container.appendChild(header);
-    const title = doc.createElement('strong'); title.textContent = '引用处'; header.appendChild(title);
+    const header = container.createDiv({ cls: 'reflo-formula-mentions-header' });
+    header.createEl('strong', { text: '引用处' });
     const refresh = this.button(header, '刷新'); refresh.setAttribute('aria-label', '重新查找引用处');
     refresh.addEventListener('click', () => { void this.load(this.scope); }, { signal: this.abort.signal });
-    const scopes = doc.createElement('div'); scopes.className = 'reflo-formula-mentions-scopes'; container.appendChild(scopes);
+    const scopes = container.createDiv({ cls: 'reflo-formula-mentions-scopes' });
     const sourceIsSibling = options.sourcePath && options.sourcePath !== target.path
       && options.sourcePath.slice(0, options.sourcePath.lastIndexOf('/') + 1) === target.path.slice(0, target.path.lastIndexOf('/') + 1);
     for (const [scope, label] of [['note', sourceIsSibling ? '本篇及来源' : '本篇'], ['folder', '同文件夹']] as const) {
@@ -38,9 +37,8 @@ export class FormulaMentions {
       button.setAttribute('aria-pressed', String(scope === 'note')); this.scopeButtons.set(scope, button);
       button.addEventListener('click', () => { void this.load(scope); }, { signal: this.abort.signal });
     }
-    this.status = doc.createElement('p'); this.status.className = 'reflo-formula-mentions-status';
-    this.status.setAttribute('role', 'status'); container.appendChild(this.status);
-    this.list = doc.createElement('ul'); this.list.className = 'reflo-formula-mentions-list'; container.appendChild(this.list);
+    this.status = container.createEl('p', { cls: 'reflo-formula-mentions-status', attr: { role: 'status' } });
+    this.list = container.createEl('ul', { cls: 'reflo-formula-mentions-list' });
   }
 
   async open(): Promise<void> {
@@ -54,8 +52,7 @@ export class FormulaMentions {
   }
 
   private button(parent: HTMLElement, text: string): HTMLButtonElement {
-    const button = parent.ownerDocument.createElement('button'); button.type = 'button'; button.textContent = text;
-    parent.appendChild(button); return button;
+    return parent.createEl('button', { type: 'button', text });
   }
 
   private async load(scope: FormulaMentionScope): Promise<void> {
@@ -87,28 +84,28 @@ export class FormulaMentions {
   }
 
   private addMention(mention: FormulaMention, generation: number): void {
-    const item = this.list.ownerDocument.createElement('li'); this.list.appendChild(item);
+    const item = this.list.createEl('li');
     const button = this.button(item, ''); button.className = 'reflo-formula-mention';
     button.dataset.path = mention.path; button.dataset.from = String(mention.from); button.dataset.to = String(mention.to);
     const name = mention.path.split('/').at(-1)!.replace(/\.md$/i, '');
-    const location = this.list.ownerDocument.createElement('span'); location.className = 'reflo-formula-mention-location';
-    location.textContent = `${name} · 第 ${mention.line + 1} 行`;
-    const excerpt = this.list.ownerDocument.createElement('span'); excerpt.className = 'reflo-formula-mention-excerpt'; excerpt.textContent = mention.excerpt;
-    button.append(location, excerpt);
+    button.createSpan({ cls: 'reflo-formula-mention-location', text: `${name} · 第 ${mention.line + 1} 行` });
+    button.createSpan({ cls: 'reflo-formula-mention-excerpt', text: mention.excerpt });
     button.setAttribute('aria-label', `${name}，第 ${mention.line + 1} 行：${mention.excerpt}`);
-    button.addEventListener('click', async () => {
-      if (this.disposed || generation !== this.generation) return;
-      const buttons = [...this.list.querySelectorAll<HTMLButtonElement>('button')];
-      for (const row of buttons) row.disabled = true;
-      try {
-        const followed = await this.host.followMention(mention);
-        if (!followed && !this.disposed && generation === this.generation) this.status.textContent = '引用位置已变化，请刷新后再试。';
-      } catch {
-        if (!this.disposed && generation === this.generation) this.status.textContent = '暂时无法跳到该引用，请刷新后再试。';
-      } finally {
-        if (!this.disposed && generation === this.generation) for (const row of buttons) row.disabled = false;
-      }
-    }, { signal: this.rows.signal });
+    button.addEventListener('click', () => { void this.followMention(mention, generation); }, { signal: this.rows.signal });
+  }
+
+  private async followMention(mention: FormulaMention, generation: number): Promise<void> {
+    if (this.disposed || generation !== this.generation) return;
+    const buttons = [...this.list.querySelectorAll<HTMLButtonElement>('button')];
+    for (const row of buttons) row.disabled = true;
+    try {
+      const followed = await this.host.followMention(mention);
+      if (!followed && !this.disposed && generation === this.generation) this.status.textContent = '引用位置已变化，请刷新后再试。';
+    } catch {
+      if (!this.disposed && generation === this.generation) this.status.textContent = '暂时无法跳到该引用，请刷新后再试。';
+    } finally {
+      if (!this.disposed && generation === this.generation) for (const row of buttons) row.disabled = false;
+    }
   }
 
   destroy(): void {

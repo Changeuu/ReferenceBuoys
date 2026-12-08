@@ -1,3 +1,5 @@
+import { isDOMElement } from './ui/document-dom';
+
 export type ReferenceActivation = 'preview' | 'follow' | 'ignore';
 type Modifiers = Pick<MouseEvent, 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey'>;
 export const modifiedInput = (event: Modifiers): boolean => event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
@@ -22,7 +24,7 @@ export class MobileReferenceInput {
   constructor(doc: Document, private enabled: () => boolean) {
     const options = { capture: true, passive: true, signal: this.abort.signal };
     doc.addEventListener('pointerdown', event => {
-      if (!this.enabled() || !(event.target instanceof Element)) { this.reset(); return; }
+      if (!this.enabled() || !isDOMElement(event.target)) { this.reset(); return; }
       this.prune();
       // Pointer IDs can be reused for the next real tap.
       this.completed = this.completed.filter(item => item.id !== event.pointerId);

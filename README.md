@@ -10,15 +10,15 @@ Existing heading links such as `[[#Energy]]` and `[[Mechanics#Energy]]` also sup
 
 Built for **Live Preview**, with manual numbering and support for sublabels such as `1.13a` and `1.13b`.
 
-**Version 1.0.0 · Windows + Android (experimental) · Obsidian 1.8.0 or later**
+**Version 1.0.1 · Windows + Android (experimental) · Obsidian 1.8.0 or later**
 
 The plugin interface and bundled example notes currently use Simplified Chinese. This guide includes the Chinese names of commands and controls so you can find them.
 
 ## Installation
 
-For the **1.0.0 local build**, use `dist/reference-buoys-1.0.0.zip` or the unpacked kit in `dist/reference-buoys-1.0.0/`. The kit's `reference-buoys` folder is ready to copy into your vault.
+For the **1.0.1 local build**, use `dist/reference-buoys-1.0.1.zip` or the unpacked kit in `dist/reference-buoys-1.0.1/`. The kit's `reference-buoys` folder is ready to copy into your vault.
 
-For published versions, download `reference-buoys-VERSION.zip` from [Releases](https://github.com/Changeuu/ReferenceBuoys/releases). GitHub's automatically generated “Source code” archives do not contain a ready-to-install plugin.
+For a published version, open its release and download the plugin ZIP from the asset list. [GitHub Releases](https://github.com/Changeuu/ReferenceBuoys/releases)
 
 1. Extract the ZIP and copy its **`reference-buoys` folder** into your vault's `.obsidian/plugins/` directory.
 2. Check that the three plugin files are directly inside that folder:
@@ -133,7 +133,7 @@ Substitute @{1.13a} into @{1.13b}.
 
 References render as `（式 1.13a）` and `（式 1.13b）`, where `式` means “equation.” Labels such as `1.13a`, `1.13b`, and `A.1` are matched in full and are case-sensitive.
 
-- **You control the numbering.** The plugin does not number or renumber formulas, or require extra IDs such as `eq:xxxx`.
+- **You control the numbering.** Reference Buoys reads the label you write in `\tag{1.13a}`.
 - If a formula block contains multiple `\tag` commands, the preview highlights the referenced row, including when unnumbered lines separate the tags.
 - Long `align` / `align*` chains (five or more rows) open as a focused excerpt: the original first row preserves the left-hand expression, followed by the referenced row and its preceding unnumbered steps. Omitted lines are marked explicitly. Trailing continuation lines are retained for the last tag.
 - Expand context to read the complete derivation and surrounding text. Collapse context to return to the excerpt. Short groups, independent equations and structures that cannot be shortened safely stay complete. Nested `cases` or `aligned` content is kept intact. Try `多编号递等式体验.md` in the example folder.
@@ -158,7 +158,7 @@ Choose **引用处** in the lower-left corner of a formula preview to read the p
 See @fig{1.3}.
 ```
 
-Standard Markdown images, such as `![Description](assets/diagram.png)`, also work.
+Standard Markdown images such as `![Pendulum at maximum displacement](assets/pendulum.png)` also work.
 
 ```markdown
 | Quantity | Unit |
@@ -422,7 +422,7 @@ Adjust whether context is expanded by default, autocomplete, and conversion temp
 
 The current release targets **Windows desktop and Android (experimental), especially Live Preview**. Plain numbered references and autocomplete are local to the current note. Explicit two-brace references can name a Markdown note directly in the same folder. Heading wikilinks can name notes elsewhere in the vault and remain independent of numbered-reference syntax. Automatic numbering is not supported. iOS has not been tested.
 
-Automated tests cover parsing, context extraction, position tracking, heading section boundaries, cross-note return stacks, selected-reference conversion, template generation, definition/theorem target creation, formula overflow, multi-tag row highlighting, focused equation previews, CodeMirror widgets, and browser interactions. Earlier versions have been tried manually in Obsidian on Windows. The 1.0.0 changes and Android support still need testing in Obsidian. Browser component tests use a simplified Obsidian API stub with real CodeMirror and MathJax, so they do not replace app testing.
+Automated tests cover parsing, context extraction, position tracking, heading section boundaries, cross-note return stacks, selected-reference conversion, template generation, definition/theorem target creation, formula overflow, multi-tag row highlighting, focused equation previews, CodeMirror widgets, and browser interactions. Browser tests use a simplified Obsidian API with real CodeMirror and MathJax. Earlier versions have been tried in Obsidian on Windows. The 1.0.1 build still needs hands-on testing in Obsidian on Windows and Android.
 
 Suggested checks when trying the plugin:
 
@@ -436,6 +436,11 @@ Suggested checks when trying the plugin:
 To [report an issue](https://github.com/Changeuu/ReferenceBuoys/issues), include your Obsidian version, theme, a minimal example note, and the steps that trigger the problem. Use sample content that you are comfortable sharing.
 
 ## Changelog
+
+### 1.0.1
+
+- Find plugin options in Obsidian's settings search on 1.13 and later. Earlier versions use the same controls in the plugin settings tab.
+- Keep valid conversion templates and restore defaults for damaged settings when loading saved data.
 
 ### 1.0.0
 

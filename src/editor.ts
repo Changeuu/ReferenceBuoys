@@ -5,6 +5,7 @@ import { indexDocument } from './core/parser';
 import { displayName, type DocumentIndex, type Reference } from './core/model';
 import type ReferenceBuoysPlugin from './main';
 import { dragConversionExtension } from './drag-conversion';
+import { createDetachedEl } from './ui/document-dom';
 
 export const indexField = StateField.define<DocumentIndex>({
   create: state => indexDocument(state.doc.toString()),
@@ -35,13 +36,13 @@ class ReferenceWidget extends WidgetType {
   toDOM(view: EditorView): HTMLElement {
     const doc = view.dom.ownerDocument;
     if (this.ref.definition) {
-      const el = doc.createElement('span');
+      const el = createDetachedEl(doc, 'span');
       el.className = `reflo-caption-label${this.status === 0 ? ' is-invalid' : ''}`;
       el.textContent = displayName(this.ref);
       if (this.status === 0) el.setAttribute('aria-description', '编号标记前面需要紧接对应的内容块');
       return el;
     }
-    const button = doc.createElement('button');
+    const button = createDetachedEl(doc, 'button');
     button.type = 'button';
     button.className = `reflo-reference reflo-${this.ref.kind}${this.status === 0 ? ' is-missing' : this.status > 1 ? ' is-ambiguous' : ''}`;
     button.textContent = `（${displayName(this.ref)}）`;
