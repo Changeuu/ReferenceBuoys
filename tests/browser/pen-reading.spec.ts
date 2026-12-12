@@ -262,11 +262,19 @@ test('a tablet can keep two formula previews side by side after a diagonal finge
   await penTap(page, ref(page, 'wide-a'));
   const first = page.locator('.reflo-mobile-preview').filter({ has: page.locator('.reflo-preview-identity strong', { hasText: '式 wide-a' }) });
   await expect(first.locator('mjx-container')).toHaveCount(1);
+  // A wide equation initially uses the tablet, then the reader can narrow
+  // it to make room for a second card before dragging either one into place.
+  await expect.poll(async () => (await first.boundingBox())!.width).toBeGreaterThan(1000);
+  await penDrag(page, first.getByRole('button', { name: '放大预览' }), -300, 0);
+  await expect(first).toHaveClass(/is-sized/);
+  await expect(first).not.toHaveClass(/is-pinned|is-expanded/);
   const initial = (await first.boundingBox())!;
+  expect(initial.width).toBeGreaterThan(450);
+  expect(initial.width).toBeLessThan(520);
   expect(initial.y + initial.height).toBeGreaterThan(700);
   const header = (await first.locator('.reflo-preview-header').boundingBox())!;
   const grab = { x: header.x + 35, y: header.y + header.height / 2 };
-  await touchSwipe(page, grab, { x: grab.x - 220, y: grab.y - 260 });
+  await touchSwipe(page, grab, { x: grab.x - 275, y: grab.y - 260 });
   await expect(first).toHaveClass(/is-pinned/);
   const dragged = (await first.boundingBox())!;
   expect(dragged.x).toBeLessThan(initial.x - 150);
@@ -288,6 +296,11 @@ test('a tablet can keep two formula previews side by side after a diagonal finge
   await expect(first).toBeVisible();
   await expect(second.locator('mjx-container')).toHaveCount(1);
   await penDrag(page, second.locator('.reflo-preview-header'), 280, -260);
+  await expect(page.locator('.reflo-mobile-preview.is-pinned')).toHaveCount(2);
+  const secondBox = (await second.boundingBox())!;
+  expect(dragged.x + dragged.width).toBeLessThan(secondBox.x);
+  await touchSwipe(page, { x: 180, y: 670 }, { x: 180, y: 500 });
+  await expect.poll(() => page.evaluate(() => window.lab.cm.scrollDOM.scrollTop)).toBeGreaterThan(40);
   await expect(page.locator('.reflo-mobile-preview.is-pinned')).toHaveCount(2);
   for (const card of [first, second]) {
     await expect(card).toBeVisible();

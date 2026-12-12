@@ -1,3 +1,4 @@
+import { orderedOverlaps } from './ranges';
 import type { Reference, Span, Target } from './model';
 
 export interface HeadingReference extends Span {
@@ -31,10 +32,12 @@ export function parseHeadingLink(raw: string, from = 0): HeadingReference | unde
 
 export function indexHeadingLinks(source: string, excluded: Span[]): HeadingReference[] {
   const result: HeadingReference[] = [];
+  const blocked = orderedOverlaps(excluded);
   for (const match of source.matchAll(/\[\[[^[\]\r\n]+\]\]/g)) {
     const from = match.index, to = from + match[0].length;
-    if (source[from - 1] === '!' || (/\\+$/.exec(source.slice(0, from))?.[0].length ?? 0) % 2
-      || excluded.some(r => r.from < to && r.to > from)) continue;
+    let start = from;
+    while (start && source[start - 1] === '\\') start--;
+    if (source[from - 1] === '!' || (from - start) % 2 || blocked(from, to)) continue;
     const ref = parseHeadingLink(match[0], from);
     if (ref) result.push(ref);
   }
@@ -44,6 +47,7 @@ export function indexHeadingLinks(source: string, excluded: Span[]): HeadingRefe
 /** Source offsets come from the live document, including edits not yet in Obsidian's metadata cache. */
 export function indexHeadings(source: string, excluded: Span[]): HeadingTarget[] {
   const result: HeadingTarget[] = [];
+  const blocked = orderedOverlaps(excluded);
   const lines = source.split('\n');
   let from = 0;
   for (let line = 0; line < lines.length; line++) {
@@ -54,7 +58,7 @@ export function indexHeadings(source: string, excluded: Span[]): HeadingTarget[]
     const label = atx ? (atx[2] ?? '').replace(/[ \t]+#+[ \t]*$/, '').trim() : setext ? text.trim() : '';
     const end = setext ? from + lines[line].length + 1 + lines[line + 1].replace(/\r$/, '').length : from + text.length;
     // Inline code is valid in a heading. Only its opening line position must be outside literals.
-    if (label && !excluded.some(r => r.from <= from && r.to > from)) {
+    if (label && !blocked(from, from + 1)) {
       result.push({ kind: 'heading', key: headingKey(label), label, heading: label, caption: '',
         from, to: end, focus: { from, to: end }, line,
         level: atx ? atx[1].length : setext && setext[1][0] === '=' ? 1 : 2, markdown: '' });
@@ -62,9 +66,12 @@ export function indexHeadings(source: string, excluded: Span[]): HeadingTarget[]
     from += lines[line].length + 1;
     if (setext) { line++; from += lines[line].length + 1; }
   }
-  result.forEach((heading, i) => {
-    heading.to = result.slice(i + 1).find(next => next.level <= heading.level)?.from ?? source.length;
-    heading.markdown = source.slice(heading.from, heading.to).trimEnd();
-  });
+  const open: HeadingTarget[] = [];
+  for (const heading of result) {
+    while (open.length && open[open.length - 1].level >= heading.level) open.pop()!.to = heading.from;
+    heading.to = source.length;
+    open.push(heading);
+  }
+  for (const heading of result) heading.markdown = source.slice(heading.from, heading.to).trimEnd();
   return result;
 }

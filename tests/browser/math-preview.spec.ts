@@ -107,7 +107,7 @@ F(x)&=a\tag{n1}\\ &=b\notag\\ &=c\tag{n2}\\ &=d\notag\\
   await expect(popup.locator('.reflo-preview-body mjx-assistive-mml')).toContainText('省略');
 });
 
-test('mobile focus, full-group context and minimized restoration remain usable', async ({ page }) => {
+test('mobile resizing keeps full-group context and returns to the focused formula', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/?mobile=1'); await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await openFormula(page);
@@ -115,9 +115,9 @@ test('mobile focus, full-group context and minimized restoration remain usable',
   await expect(popup.locator('.reflo-preview-body mjx-assistive-mml')).toContainText('η');
   await popup.getByRole('button', { name: '展开上下文', exact: true }).click();
   await expect(popup.locator('.reflo-preview-body mjx-assistive-mml')).toContainText('2.1.35');
-  await popup.getByRole('button', { name: '收起预览', exact: true }).click();
-  await expect(popup).toBeHidden();
-  await page.getByRole('button', { name: '恢复预览：式 2.1.36', exact: true }).click();
+  await popup.getByRole('button', { name: '放大预览', exact: true }).click();
+  await expect(popup.locator('.reflo-preview-body mjx-assistive-mml')).toContainText('2.1.35');
+  await popup.getByRole('button', { name: '还原大小', exact: true }).click();
   await expect(popup.getByRole('button', { name: '收起上下文', exact: true })).toBeVisible();
   await popup.getByRole('button', { name: '收起上下文', exact: true }).click();
   await expect(popup.locator('.reflo-preview-body mjx-assistive-mml')).not.toContainText('2.1.35');

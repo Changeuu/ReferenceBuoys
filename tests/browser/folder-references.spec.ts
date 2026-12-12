@@ -328,7 +328,7 @@ test('opening and editing a sibling while its old disk read is pending keeps the
   expect(result).toEqual({ completed: ['live'], live: ['live'], cached: ['live'] });
 });
 
-test('mobile explicitly named references retain collapsible preview and compact cross-note return', async ({ page }) => {
+test('mobile explicitly named references reopen after dismissal and keep compact cross-note returns', async ({ page }) => {
   await page.goto('/?mobile');
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await page.setViewportSize({ width: 412, height: 915 });
@@ -336,11 +336,12 @@ test('mobile explicitly named references retain collapsible preview and compact 
   await reference(page, '图 2.1').click();
   const popup = page.locator('.reflo-mobile-preview');
   await expect(popup).toContainText('第二章图片说明');
-  await popup.getByRole('button', { name: '收起预览', exact: true }).click();
-  await expect(popup).toBeHidden();
-  await page.locator('.reflo-mobile-preview-tab').click();
-  await expect(popup).toBeVisible();
+  await popup.getByRole('button', { name: '关闭预览', exact: true }).click();
+  await expect(page.locator('.reflo-mobile-preview,.reflo-mobile-preview-tab')).toHaveCount(0);
+  await reference(page, '图 2.1').click();
+  await expect(popup).toContainText('第二章图片说明');
   await popup.getByRole('button', { name: '跳到原文并留下返回浮标', exact: true }).click();
+  await expect(page.locator('.reflo-mobile-preview,.reflo-mobile-preview-tab')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.lab.app.workspace.getActiveFile().path)).toBe(equationPath);
   expect(await page.evaluate(() => window.lab.view.file.path)).toBe(sourcePath);
   await expect(page.locator('.reflo-mobile-buoy:visible')).toHaveText('↩ 1');

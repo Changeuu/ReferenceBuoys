@@ -92,7 +92,7 @@ test('selection actions have a persistent mobile setting and clean up across not
   await expect(toolbar).toBeVisible();
   await page.evaluate(async () => { window.lab.addFile('Other.md', '# Other'); await window.lab.openFile('Other.md'); });
   await expect(toolbar).toBeHidden();
-  expect(await page.evaluate(() => document.body.classList.contains('reflo-selection-active'))).toBe(false);
+  await expect(page.getByRole('button', { name: '转换引用', exact: true })).toBeHidden();
   await page.evaluate(() => {
     window.lab.plugin.onunload(); window.lab.plugin.unload();
     window.lab.cm.dispatch({ selection: { anchor: 0, head: 3 } });
@@ -100,9 +100,9 @@ test('selection actions have a persistent mobile setting and clean up across not
   await expect(page.locator('.reflo-mobile-selection')).toHaveCount(0);
 });
 
-test('the toolbar avoids the minimized preview and fits a keyboard-sized viewport', async ({ page }) => {
+test('the selection toolbar replaces the preview, fits a keyboard-sized viewport and leaves no tab', async ({ page }) => {
   await page.getByRole('button', { name: '（式 1.13a）', exact: true }).first().tap();
-  await page.getByRole('button', { name: '收起预览', exact: true }).tap();
+  await expect(page.locator('.reflo-mobile-preview')).toBeVisible();
   await page.evaluate(() => {
     const { cm } = window.lab;
     const start = cm.state.doc.toString().indexOf('在**');
@@ -110,14 +110,15 @@ test('the toolbar avoids the minimized preview and fits a keyboard-sized viewpor
   });
   const toolbar = page.getByRole('toolbar', { name: '引用选区工具' });
   await expect(toolbar).toBeVisible();
-  await expect(page.locator('.reflo-mobile-preview-tab')).toBeHidden();
+  await expect(page.locator('.reflo-mobile-preview,.reflo-mobile-preview-tab')).toHaveCount(0);
   await page.setViewportSize({ width: 320, height: 300 });
   for (const button of await toolbar.locator('button').all()) await expect(button).toBeInViewport();
   await toolbar.getByRole('button', { name: '收起选区工具' }).tap();
-  await expect(page.locator('.reflo-mobile-preview-tab')).toBeVisible();
+  await expect(toolbar).toBeHidden();
+  await expect(page.locator('.reflo-mobile-preview,.reflo-mobile-preview-tab')).toHaveCount(0);
 });
 
-test('long previews expand with an upward swipe, restore their size, and shrink before minimizing', async ({ page }) => {
+test('the size button and header swipes share one state, preserving scroll until a downward swipe closes the compact card', async ({ page }) => {
   await page.evaluate(() => {
     const text = '# Long\n\n@add{long}\n\n```text\n' + Array.from({ length: 90 }, (_, i) => `内容 ${i}`).join('\n') + '\n```\n@#add{long}';
     window.lab.replace(0, window.lab.cm.state.doc.length, text);
@@ -129,16 +130,18 @@ test('long previews expand with an upward swipe, restore their size, and shrink 
   await expect(card).toHaveClass(/is-expanded/);
   expect((await card.boundingBox())!.height).toBeGreaterThan(compact + 100);
   await card.locator('.reflo-preview-body').evaluate(el => { el.scrollTop = 300; });
-  await card.getByRole('button', { name: '收起预览', exact: true }).tap();
-  await expect(card).toBeHidden();
-  await page.locator('.reflo-mobile-preview-tab').tap();
+  await card.getByRole('button', { name: '还原大小', exact: true }).tap();
+  await expect(card).not.toHaveClass(/is-expanded/);
+  expect((await card.boundingBox())!.height).toBeCloseTo(compact, 0);
+  await card.getByRole('button', { name: '放大预览', exact: true }).tap();
   await expect(card).toHaveClass(/is-expanded/);
+  expect((await card.boundingBox())!.height).toBeGreaterThan(compact + 100);
   expect(await card.locator('.reflo-preview-body').evaluate(el => el.scrollTop)).toBe(300);
   await card.screenshot({ path: '.qa/mobile-expanded-preview.png' });
   await swipeHeader(page, false);
   await expect(card).not.toHaveClass(/is-expanded/); await expect(card).toBeVisible();
   await swipeHeader(page, false);
-  await expect(card).toBeHidden();
+  await expect(page.locator('.reflo-mobile-preview,.reflo-mobile-preview-tab')).toHaveCount(0);
 });
 
 test('mobile template generation preserves named labels and uses touch-sized inputs', async ({ page }) => {

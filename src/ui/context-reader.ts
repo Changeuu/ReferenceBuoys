@@ -5,10 +5,13 @@ import { contiguousEdit } from '../core/anchors';
 import { renderPreviewMarkdown } from './preview-source';
 import type { DocumentIndex, Span } from '../core/model';
 import { createDetachedEl, isDOMElement } from './document-dom';
+import { t } from '../i18n';
 
 type Direction = 'before' | 'after';
 interface Page { span: Span; el: HTMLElement; component?: Component; target: boolean; source?: string }
 interface Anchor { el: HTMLElement; top: number; scroll: number; page: Page; trail: number[]; text: string | null }
+/** A resumable page and block position, with no live renderer, DOM or document attached. */
+export interface ReaderPosition { span?: Span; top: number; left: number; trail: number[] }
 interface SelectionSnapshot { anchor: Node | null; anchorOffset: number; focus: Node | null; focusOffset: number }
 function snapshotSelection(selection: Selection | null): SelectionSnapshot | undefined {
   if (selection) return { anchor: selection.anchorNode, anchorOffset: selection.anchorOffset,
@@ -77,7 +80,7 @@ export class ContextReader {
   private dirty = new Set<Page>();
 
   constructor(private app: App, private viewport: HTMLElement, private targetEl: HTMLElement,
-    private index: DocumentIndex, target: Span, private path: string) {
+    private index: DocumentIndex, target: Span, private path: string, private headingLinks = true) {
     this.win = viewport.ownerDocument.defaultView!;
     this.parent = viewport.parentElement;
     this.originalTabIndex = viewport.getAttribute('tabindex');
@@ -87,7 +90,14 @@ export class ContextReader {
     this.describe(this.targetPage);
   }
 
-  async open(): Promise<void> {
+  bookmark(): ReaderPosition | undefined {
+    const anchor = this.captureAnchor();
+    if (!anchor) return;
+    return { span: anchor.page.target ? undefined : { ...anchor.page.span }, top: anchor.top,
+      left: this.viewport.scrollLeft, trail: anchor.trail };
+  }
+
+  async open(position?: ReaderPosition): Promise<void> {
     if (this.disposed || this.started) return;
     this.started = true;
     owners.get(this.viewport)?.destroy();
@@ -104,11 +114,40 @@ export class ContextReader {
     this.loading = true; this.busy();
     this.rememberAnchor();
     try {
+      let restored = this.targetPage;
+      const span = position?.span;
+      // Jump straight to a saved page even if the reader travelled hundreds of
+      // pages away. next() reattaches the original target when needed.
+      if (span && span.from >= 0 && span.to <= this.index.source.length && span.from < span.to
+        && (span.from >= this.targetPage.span.to || span.to <= this.targetPage.span.from)
+        && await this.extend('after', false, false, span)) {
+        if (this.disposed) return;
+        this.observer?.unobserve(this.targetPage.el);
+        this.targetPage.el.remove();
+        this.pages.shift();
+        restored = this.pages[0];
+        this.describeRange();
+      }
       await this.extend('before');
       if (this.disposed) return;
       await this.extend('after');
       if (this.disposed) return;
-      if (!this.interacted && this.viewport.clientHeight) {
+      if (position && (!span || restored !== this.targetPage) && !this.interacted) {
+        let block = restored.el;
+        for (const childIndex of position.trail) {
+          const child = block.children[childIndex];
+          if (!child?.instanceOf(HTMLElement)) break;
+          block = child;
+        }
+        const delta = () => block.getBoundingClientRect().top - this.viewport.getBoundingClientRect().top - position.top;
+        // Preload enough following material for scrollTop not to clamp early.
+        while (!this.disposed && !this.interacted && this.pages.length < 7
+          && this.viewport.scrollHeight - this.viewport.scrollTop - this.viewport.clientHeight < delta()) {
+          if (!await this.extend('after')) break;
+        }
+        if (this.disposed) return;
+        if (!this.interacted) { this.scrollBy(delta()); this.viewport.scrollLeft = position.left; }
+      } else if (!this.interacted && this.viewport.clientHeight) {
         const focus = this.targetEl.querySelector<HTMLElement>('.reflo-math-focus') ?? this.targetPage.el;
         const distance = focus.getBoundingClientRect().top - this.viewport.getBoundingClientRect().top;
         this.scrollBy(distance - Math.min(80, this.viewport.clientHeight / 4));
@@ -202,7 +241,7 @@ export class ContextReader {
         this.pending.add(next); this.describe(next);
         try {
           await renderPreviewMarkdown(this.app, next.source!, el, this.path, component,
-            { references: 'labels', index, span: next.span });
+            { references: 'labels', headingLinks: this.headingLinks, index, span: next.span });
         } catch (error) {
           this.pending.delete(next); this.release(next);
           // Keep the last readable page; another source edit can retry it.
@@ -342,8 +381,8 @@ export class ContextReader {
     return span;
   }
 
-  private async extend(direction: Direction, advanceWindow = false, releaseSelection = false): Promise<boolean> {
-    const span = this.next(direction);
+  private async extend(direction: Direction, advanceWindow = false, releaseSelection = false, resume?: Span): Promise<boolean> {
+    const span = resume ?? this.next(direction);
     if (!span || this.disposed || this.awaitingIndex || this.patching) return false;
     const version = this.contentVersion;
     const selectionRevision = this.selectionRevision;
@@ -362,7 +401,7 @@ export class ContextReader {
       this.describe(page); this.pending.add(page);
       try {
         await renderPreviewMarkdown(this.app, page.source!, el, this.path, component,
-          { references: 'labels', index: this.index, span });
+          { references: 'labels', headingLinks: this.headingLinks, index: this.index, span });
       } catch (error) {
         this.pending.delete(page); this.release(page);
         this.failed.add(key);
@@ -494,7 +533,7 @@ export class ContextReader {
         if (!this.viewport.querySelector('.reflo-context-error')) {
           const notice = createDetachedEl(this.viewport.ownerDocument, 'p');
           notice.className = 'reflo-context-error'; notice.setAttribute('role', 'status');
-          notice.textContent = '上下文加载失败，请收起后重新展开。'; this.viewport.appendChild(notice);
+          notice.textContent = t('上下文加载失败，请收起后重新展开。', 'Failed to load context. Collapse it and try again.'); this.viewport.appendChild(notice);
         }
       }
     } finally { this.loading = false; this.busy(); }

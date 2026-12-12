@@ -1,7 +1,9 @@
 import { defaultProfiles, loadProfiles, type ConversionProfile, type DragModifier } from './conversion';
 import { isRecord } from './saved-data';
+import type { Language } from '../i18n';
 
 export interface Settings {
+  language: Language;
   hoverDelay: number;
   previewWidth: number;
   showContext: boolean;
@@ -17,6 +19,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
+  language: 'auto',
   hoverDelay: 320, previewWidth: 460, showContext: false, headingLinks: true, bodyMathScroll: true,
   suggestions: true, mobileSelectionActions: true, buoySide: 'right', penReadingMode: false,
   dragConversion: 'Alt', activeConversionProfile: 'default', conversionProfiles: defaultProfiles()
@@ -39,6 +42,7 @@ export function loadSettings(saved: unknown): Settings {
   const profiles = loadProfiles(raw.conversionProfiles);
   const active = typeof raw.activeConversionProfile === 'string' ? raw.activeConversionProfile : '';
   return {
+    language: raw.language === 'zh' || raw.language === 'en' ? raw.language : 'auto',
     hoverDelay: boundedNumber(raw.hoverDelay, DEFAULT_SETTINGS.hoverDelay, 100, 900),
     previewWidth: boundedNumber(raw.previewWidth, DEFAULT_SETTINGS.previewWidth, 320, 760),
     showContext: booleanValue(raw.showContext, DEFAULT_SETTINGS.showContext),

@@ -27,7 +27,7 @@ test('older saved settings retain manual templates, profile selection, switches 
       ] }
     ]
   };
-  assert.deepEqual(loadSettings({ settings }), settings);
+  assert.deepEqual(loadSettings({ settings }), { ...settings, language: 'auto' });
   const older = loadSettings({ settings: { showContext: true, activeConversionProfile: 'book', conversionProfiles: settings.conversionProfiles } });
   assert.equal(older.activeConversionProfile, 'book');
   assert.equal(older.showContext, true);

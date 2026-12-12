@@ -1,3 +1,5 @@
+import { t } from '../i18n';
+import { orderedOverlaps } from './ranges';
 import { indexHeadingLinks, indexHeadings } from './headings';
 import { displayName, type DocumentIndex, type Reference, type Span, type Target, targetKey, typedKinds, validReferenceNoteName } from './model';
 
@@ -95,8 +97,9 @@ export function parseReference(raw: string, from = 0): Reference | undefined {
 
 function findMath(source: string, excluded: Span[]): Array<Span & { contentFrom: number; contentTo: number }> {
   const result: Array<Span & { contentFrom: number; contentTo: number }> = [];
+  const blocked = orderedOverlaps(excluded);
   for (let i = 0; i < source.length; i++) {
-    if (source[i] !== '$' || escaped(source, i) || contains(excluded, i)) continue;
+    if (source[i] !== '$' || escaped(source, i) || blocked(i, i + 1)) continue;
     const count = source[i + 1] === '$' ? 2 : 1;
     let end = i + count;
     while (end < source.length) {
@@ -119,8 +122,8 @@ function findMath(source: string, excluded: Span[]): Array<Span & { contentFrom:
   return result;
 }
 
-function tagsInMath(math: string): Array<{ label: string; from: number; to: number }> {
-  const result: Array<{ label: string; from: number; to: number }> = [];
+function tagsInMath(math: string): Array<{ label: string; from: number; to: number; start: number; end: number }> {
+  const result: Array<{ label: string; from: number; to: number; start: number; end: number }> = [];
   const comments: Span[] = [];
   for (const match of math.matchAll(/%[^\n]*/g)) {
     if (!escaped(math, match.index)) comments.push({ from: match.index, to: match.index + match[0].length });
@@ -137,7 +140,7 @@ function tagsInMath(math: string): Array<{ label: string; from: number; to: numb
     // Tags are literal user-assigned labels; TeX commands inside the label are intentionally not guessed.
     const label = math.slice(start, end).trim();
     if (depth === 0 && label && !/[{}\\\n]/.test(label)) {
-      result.push({ label, from: match.index, to: end + 1 });
+      result.push({ label, from: match.index, to: end + 1, start, end });
     }
   }
   return result;
@@ -154,14 +157,21 @@ export function indexDocument(source: string): DocumentIndex {
     while (low + 1 < high) { const mid = (low + high) >>> 1; if (lineStarts[mid] <= at) low = mid; else high = mid; }
     return low;
   };
+  const allExcluded = [...excluded, ...mathBlocks].sort((a,b) => a.from - b.from);
+  const blockedHeading = orderedOverlaps(allExcluded);
   const headings: Array<{ from: number; text: string }> = [];
   for (const match of source.matchAll(/^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$/gm)) {
-    if (!contains(excluded, match.index) && !contains(mathBlocks, match.index)) headings.push({ from: match.index, text: match[1] });
+    if (!blockedHeading(match.index, match.index + 1)) headings.push({ from: match.index, text: match[1] });
   }
-  const headingAt = (at: number): string => headings.findLast(h => h.from <= at)?.text ?? '正文';
+  const headingAt = (at: number): string => {
+    let lo = 0, hi = headings.length;
+    while (lo < hi) { const mid = (lo + hi) >>> 1; if (headings[mid].from <= at) lo = mid + 1; else hi = mid; }
+    return headings[lo - 1]?.text ?? t('正文', 'Body');
+  };
   const targets: Target[] = [];
   for (const block of mathBlocks) {
     const math = source.slice(block.contentFrom, block.contentTo);
+    if (!math.includes('\\tag')) continue;
     const linePrefix = source.slice(lineStarts[lineAt(block.from)], block.from);
     const quoteDepth = /^\s*(?:>\s*)+$/.test(linePrefix) ? (linePrefix.match(/>/g) ?? []).length : 0;
     // Keep source offsets for tags, but remove Markdown quote prefixes for MathJax.
@@ -174,15 +184,17 @@ export function indexDocument(source: string): DocumentIndex {
       targets.push({
         from: block.from, to: block.to, focus, line, kind: 'equation', label: tag.label,
         key: targetKey('equation', tag.label), markdown: `$$\n${renderedMath.trim()}\n$$`, math: renderedMath,
+        labelRange: { from: block.contentFrom + tag.start, to: block.contentFrom + tag.end },
         tagIndex: index, tagCount: tags.length, heading: headingAt(block.from), caption: ''
       });
     });
   }
-  const allExcluded = [...excluded, ...mathBlocks];
+  const blockedReference = orderedOverlaps(allExcluded);
+  let atomic: Span[] | undefined;
   const references: Reference[] = [];
   for (const match of source.matchAll(REFERENCE_PATTERN)) {
     const from = match.index;
-    if (escaped(source, from) || allExcluded.some(r => overlaps(r, { from, to: from + match[0].length }))) continue;
+    if (escaped(source, from) || blockedReference(from, from + match[0].length)) continue;
     const ref = parseReference(match[0], from);
     if (!ref) continue;
     // Do not replace tokens embedded inside image alt text or Markdown destinations.
@@ -211,7 +223,9 @@ export function indexDocument(source: string): DocumentIndex {
       const table = source.slice(blockStart, blockEnd).split('\n');
       if (table.length < 2 || !/^\s*\|?\s*:?-{3,}:?\s*\|(?:\s*:?-{3,}:?\s*\|?\s*)+$/.test(table[1])) continue;
     } else {
-      const start = precedingContentStart(source, blockEnd, allExcluded);
+      atomic ??= allExcluded.filter(span => source.startsWith('$$', span.from)
+        || /^ {0,3}(`{3,}|~{3,})/.test(source.slice(span.from, span.from + 6)));
+      const start = precedingContentStart(source, blockEnd, allExcluded, atomic);
       if (start === undefined) continue;
       blockStart = start;
     }
@@ -241,21 +255,17 @@ export function contextExcerpt(source: string, position: number): string {
     return ref ? displayName(ref) : raw;
   }).replace(/\[\[([^\]\n|]+)(?:\|([^\]\n]*))?\]\]/g, (_, destination: string, alias?: string) => alias || destination.replace(/^#/, ''))
     .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+\.\s+)/, '')
-    .replace(/(\*\*|__|~~|`+)(.*?)\1/g, '$2').slice(0, 90) || '此处的阅读位置';
+    .replace(/(\*\*|__|~~|`+)(.*?)\1/g, '$2').slice(0, 90) || t('此处的阅读位置', 'Reading position');
 }
 
 /** Content markers label one complete block directly above them. Multi-paragraph material
  * can be grouped into a quote/callout, whose blank lines start with > as in Markdown. */
-function precedingContentStart(source: string, end: number, excluded: Span[]): number | undefined {
+function precedingContentStart(source: string, end: number, excluded: Span[], atomic: Span[]): number | undefined {
   if (end <= 0) return;
   const lineStart = (at: number) => source.lastIndexOf('\n', Math.max(0, at - 1)) + 1;
   let start = lineStart(end);
   const lastLine = source.slice(start, end).trim();
   const quote = /^ {0,3}>/.test(source.slice(start, end));
-  const atomic = excluded.filter(span => {
-    const text = source.slice(span.from, span.to);
-    return text.startsWith('$$') || /^ {0,3}(`{3,}|~{3,})/.test(text);
-  });
   const lastBlock = atomic.find(span => span.from < end && span.to >= end);
   if (lastBlock && !quote) return lastBlock.from;
   if (!lastLine || /^@(?:#(?:fig|tab|add|def|thm)\{|\{#)/.test(lastLine)) return;

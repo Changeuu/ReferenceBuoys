@@ -1,4 +1,5 @@
 import type { HeadingReference, HeadingTarget } from './headings';
+import { t } from '../i18n';
 export type TargetKind = 'equation' | 'figure' | 'table' | 'addon' | 'definition' | 'theorem';
 export const typedKinds = { fig: 'figure', tab: 'table', add: 'addon', def: 'definition', thm: 'theorem' } as const;
 export interface Span { from: number; to: number }
@@ -23,6 +24,7 @@ export interface Target extends Span {
   heading: string;
   caption: string;
   definition?: Span;
+  labelRange?: Span;
 }
 export interface DocumentIndex {
   source: string;
@@ -34,7 +36,12 @@ export interface DocumentIndex {
   headings: HeadingTarget[];
 }
 export const kindName: Record<TargetKind, string> = {
-  equation: '式', figure: '图', table: '表', addon: '附', definition: '定义', theorem: '定理'
+  get equation() { return t('式', 'Eq.'); },
+  get figure() { return t('图', 'Fig.'); },
+  get table() { return t('表', 'Table'); },
+  get addon() { return t('附', 'Note'); },
+  get definition() { return t('定义', 'Def.'); },
+  get theorem() { return t('定理', 'Theorem'); }
 };
 export function targetKey(kind: TargetKind, label: string): string {
   return `${kind}\u0000${label}`;
@@ -42,6 +49,10 @@ export function targetKey(kind: TargetKind, label: string): string {
 export function displayName(item: { kind: TargetKind | 'heading'; label: string }): string {
   if (item.kind === 'heading') return item.label;
   return `${kindName[item.kind]} ${item.label}`;
+}
+export function displayReference(item: { kind: TargetKind; label: string; definition?: boolean }): string {
+  const name = displayName(item);
+  return item.definition ? name : t(`（${name}）`, `(${name})`);
 }
 export function validReferenceNoteName(name: string): boolean {
   // This is a filename, never an Obsidian linkpath or a directory. Preserve

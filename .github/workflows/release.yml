@@ -28,6 +28,7 @@ jobs:
           }
       - run: npm ci
       - run: npm run check
+      - run: npm run test:ui -- --workers=2
       - run: npm run package
       - name: Attest plugin files
         uses: actions/attest@v4
@@ -43,4 +44,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$env:RELEASE_TAG" main.js manifest.json styles.css "dist/reference-buoys-$env:RELEASE_TAG.zip" "dist/reference-buoys-$env:RELEASE_TAG.sha256" --verify-tag --title "Reference Buoys $env:RELEASE_TAG" --generate-notes
+          $notesPath = ".github/releases/$env:RELEASE_TAG.md"
+          $notesArgs = @('--generate-notes')
+          if (Test-Path -LiteralPath $notesPath) {
+            $notesArgs = @('--notes-file', $notesPath)
+          }
+          gh release create "$env:RELEASE_TAG" main.js manifest.json styles.css "dist/reference-buoys-$env:RELEASE_TAG.zip" "dist/reference-buoys-$env:RELEASE_TAG.sha256" --verify-tag --title "Reference Buoys $env:RELEASE_TAG" @notesArgs

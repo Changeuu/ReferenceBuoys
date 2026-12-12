@@ -40,7 +40,17 @@ export class MarkdownView {
   getMode() { return 'source'; }
   setEphemeralState() {}
 }
+export function getLanguage() { return 'zh'; }
+export class ItemView extends Component {
+  contentEl = document.createElement('div');
+  app: any;
+  constructor(public leaf:any) { super(); this.app=leaf.app; }
+  async setState(_state: any, _result: any) {}
+}
 export class Plugin extends Component {
+  views = new Map<string, any>();
+  registerView(type:string, factory:any) { this.views.set(type, factory); }
+  addRibbonIcon() { return document.createElement('div'); }
   extensions: any[] = []; commands: any[] = []; processors: any[] = [];
   constructor(public app: any, public manifest: any) { super(); }
   async loadData() { return structuredClone((window as any).savedData ?? null); }
@@ -95,7 +105,7 @@ export class Notice { constructor(message: string) { (window as any).notices.pus
 export class Modal {
   modalEl = document.createElement('div');
   titleEl = document.createElement('h2'); contentEl = document.createElement('div');
-  constructor(..._args: any[]) { this.modalEl.className = 'test-modal'; this.modalEl.append(this.titleEl, this.contentEl); }
+  constructor(public app: any, ..._args: any[]) { this.modalEl.className = 'test-modal'; this.modalEl.append(this.titleEl, this.contentEl); }
   open() { document.body.appendChild(this.modalEl); this.onOpen(); }
   close() { this.onClose(); this.modalEl.remove(); }
   onOpen() {} onClose() {}
@@ -127,6 +137,16 @@ export function setIcon(el: HTMLElement, name: string) {
     image: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="m3 17 6-6 4 4 3-3 5 5"/><circle cx="15" cy="8" r="1"/>',
     'table-2': '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 9v12"/>',
     'arrow-up-right': '<path d="M7 17 17 7M7 7h10v10"/>',
+    'maximize-2': '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
+    'minimize-2': '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7"/>',
+    folder: '<path d="M3 6a2 2 0 0 1 2-2h5l2 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+    'circle-alert': '<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3v.1"/>',
+    'sliders-horizontal': '<path d="M3 6h18M3 12h18M3 18h18M7 4v4m9 2v4m-7 2v4"/>',
+    scan: '<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>',
+    'refresh-cw': '<path d="M20 10a8 8 0 0 0-15-2M20 5v5h-5M4 14a8 8 0 0 0 15 2M4 19v-5h5"/>',
+    plus: '<path d="M4 12h16M12 4v16"/>',
+    minus: '<path d="M4 12h16"/>',
+    expand: '<path d="M4 4h5m-5 0v5m0-5 5 5m11 11h-5m5 0v-5m0 5-5-5M20 4h-5m5 0v5m0-5-5 5M4 20h5m-5 0v-5m0 5 5-5"/>',
     'chevron-down': '<path d="m6 9 6 6 6-6"/>'
   };
   el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${paths[name] ?? '<circle cx="12" cy="12" r="8"/>'}</svg>`;

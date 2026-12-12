@@ -81,7 +81,7 @@ test('a mention opens its exact occurrence in a new tab and the return buoy rest
   await prepare(page); const original = await noteState(page);
   const panel = await openList(page), first = panel.locator('.reflo-formula-mention').first();
   const end = Number(await first.getAttribute('data-to'));
-  await first.click();
+  await panel.locator('.reflo-mention-jump').first().click();
   await expect.poll(() => page.evaluate(() => window.lab.app.workspace.getActiveFile().path)).toBe(definitionPath);
   expect(await page.evaluate(() => window.lab.leaves.length)).toBe(original.leaves + 1);
   expect(await page.evaluate(() => window.lab.plugin.cmForView(window.lab.app.workspace.getActiveViewOfType()).state.selection.main.head)).toBe(end);

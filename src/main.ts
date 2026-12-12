@@ -1,8 +1,12 @@
-import { Plugin, Platform, resolveSubpath, type WorkspaceLeaf, MarkdownView, TFile, Notice, Menu, editorInfoField, type Editor, type MarkdownPostProcessorContext } from 'obsidian';
+import { t, currentLanguage, setLanguage } from './i18n';
+import { RenameMonitor } from './rename';
+import { attachTargetMentions } from './ui/target-mentions';
+import { GraphWorkspace } from './ui/graph-view';
+import { getLanguage, Plugin, Platform, resolveSubpath, type WorkspaceLeaf, MarkdownView, TFile, Notice, Menu, editorInfoField, type Editor, type MarkdownPostProcessorContext } from 'obsidian';
 import { ChangeSet } from '@codemirror/state';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
 import { indexDocument, contextExcerpt, parseReference, REFERENCE_PATTERN } from './core/parser';
-import { displayName, type DocumentIndex, type Reference } from './core/model';
+import { displayReference, type DocumentIndex, type Reference } from './core/model';
 import { contiguousEdit, mapReturnPoint, type ReturnPoint } from './core/anchors';
 import { editorExtensions, flashEffect, indexField } from './editor';
 import { ReferenceSettingsTab } from './settings';
@@ -29,6 +33,10 @@ export default class ReferenceBuoysPlugin extends Plugin {
   settings: Settings = loadSettings(undefined);
   readonly points = new Map<string, ReturnPoint[]>();
   previews!: PreviewManager;
+  renames?: RenameMonitor;
+  private graphs?: GraphWorkspace;
+  private language = currentLanguage();
+  private readonly targetEvents = new Map<Document, AbortController>();
   converter!: SelectionConverter;
   targetMarker!: TargetMarker;
   headingLinks!: HeadingLinks;
@@ -55,10 +63,26 @@ export default class ReferenceBuoysPlugin extends Plugin {
   async onload(): Promise<void> {
     const saved: unknown = await this.loadData();
     this.settings = loadSettings(saved);
+    setLanguage(this.settings.language, typeof getLanguage === 'function' ? getLanguage() : undefined);
+    this.language = currentLanguage();
     const workspaceDocument = this.app.workspace.containerEl.ownerDocument;
     this.previews = new PreviewManager(this);
     if (this.isMobile) this.mobileReferenceInput = new MobileReferenceInput(workspaceDocument, () => this.settings.penReadingMode);
     this.converter = new SelectionConverter(this);
+    this.renames = new RenameMonitor(this);
+    this.graphs = new GraphWorkspace(this);
+    this.graphs.install();
+    const attach = (doc: Document) => {
+      if (this.targetEvents.has(doc)) return;
+      const events = new AbortController();
+      this.targetEvents.set(doc, events);
+      attachTargetMentions(this, doc, events.signal);
+    };
+    attach(workspaceDocument);
+    this.registerEvent(this.app.workspace.on('window-open', (_, win) => attach(win.document)));
+    this.registerEvent(this.app.workspace.on('window-close', (_, win) => {
+      this.targetEvents.get(win.document)?.abort(); this.targetEvents.delete(win.document);
+    }));
     this.targetMarker = new TargetMarker(this);
     this.headingLinks = new HeadingLinks(this);
     if (!this.isMobile) this.outline = new OutlinePreviews(this);
@@ -68,9 +92,9 @@ export default class ReferenceBuoysPlugin extends Plugin {
     this.registerEditorSuggest(new ReferenceSuggest(this));
     this.registerMarkdownPostProcessor((el, ctx) => this.postProcess(el, ctx));
     this.registerEvent(this.app.workspace.on('editor-menu', (menu, editor) => {
-      if (editor.somethingSelected()) menu.addItem(item => item.setTitle('转换选中的引用').setIcon('replace')
+      if (editor.somethingSelected()) menu.addItem(item => item.setTitle(t('转换选中的引用', 'Convert selected reference')).setIcon('replace')
         .onClick(() => this.converter.convertEditor(editor)));
-      if (editor.somethingSelected()) menu.addItem(item => item.setTitle('将选中内容设为引用目标').setIcon('bookmark-plus')
+      if (editor.somethingSelected()) menu.addItem(item => item.setTitle(t('将选中内容设为引用目标', 'Mark selection as a reference target')).setIcon('bookmark-plus')
         .onClick(() => this.targetMarker.markEditor(editor)));
     }));
     this.registerEvent(this.app.workspace.on('layout-change', () => { this.refreshPanels(); this.outline?.refresh(); }));
@@ -102,21 +126,35 @@ export default class ReferenceBuoysPlugin extends Plugin {
       this.points.delete(file.path); this.cache.delete(file.path); this.pendingIndexes.clear(); this.anchorSources.delete(file.path);
       this.scheduleUI(true); this.refreshPanels();
     }));
-    this.registerDomEvent(workspaceDocument, 'keydown', event => { if (event.key === 'Escape') this.previews.hideForNavigation(); });
+    this.registerDomEvent(workspaceDocument, 'keydown', event => { if (event.key === 'Escape') this.previews.closeTransient(); });
+    if (this.isMobile) {
+      this.registerDomEvent(workspaceDocument, 'pointerdown', event => {
+        if (isDOMElement(event.target) && !event.target.closest('.reflo-preview, .reflo-reference')) {
+          this.previews.closeTransient();
+        }
+      }, { capture: true, passive: true });
+    }
     this.registerDomEvent(workspaceDocument, 'scroll', event => {
-      if (!(isDOMElement(event.target) && event.target.closest('.reflo-preview'))) this.scheduleUI();
+      if (isDOMElement(event.target)) {
+        if (event.target.closest('.reflo-preview')) return;
+        // A swipe can start on a reference or while its target is still loading.
+        if (this.isMobile && event.target.matches('.cm-scroller, .markdown-preview-view, .markdown-reading-view')) {
+          this.previews.closeTransient();
+        }
+      }
+      this.scheduleUI();
     }, true);
     const workspaceWindow = workspaceDocument.defaultView;
     if (workspaceWindow) this.registerDomEvent(workspaceWindow, 'resize', () => this.scheduleUI());
-    this.addCommand({ id: 'insert-reference', name: '插入引用 @{}', editorCallback: editor => this.insertToken(editor, '@{}', 2) });
-    this.addCommand({ id: 'insert-figure-label', name: '插入图片编号标记', editorCallback: editor => this.insertToken(editor, '@#fig{}', 6) });
-    this.addCommand({ id: 'insert-table-label', name: '插入表格编号标记', editorCallback: editor => this.insertToken(editor, '@#tab{}', 6) });
-    this.addCommand({ id: 'insert-addon-label', name: '插入通用附注编号标记', editorCallback: editor => this.insertToken(editor, '@#add{}', 6) });
-    this.addCommand({ id: 'insert-definition-label', name: '插入定义编号标记', editorCallback: editor => this.insertToken(editor, '@#def{}', 6) });
-    this.addCommand({ id: 'insert-theorem-label', name: '插入定理编号标记', editorCallback: editor => this.insertToken(editor, '@#thm{}', 6) });
-    this.addCommand({ id: 'mark-selected-target', name: '将选中内容设为引用目标', editorCallback: editor => this.targetMarker.markEditor(editor) });
-    this.addCommand({ id: 'convert-selected-reference', name: '转换选中的引用', editorCallback: editor => this.converter.convertEditor(editor) });
-    this.addCommand({ id: 'return-to-buoy', name: '返回上一个浮标', checkCallback: checking => {
+    this.addCommand({ id: 'insert-reference', name: t('插入引用 @{}', 'Insert reference @{}'), editorCallback: editor => this.insertToken(editor, '@{}', 2) });
+    this.addCommand({ id: 'insert-figure-label', name: t('插入图片编号标记', 'Insert figure label'), editorCallback: editor => this.insertToken(editor, '@#fig{}', 6) });
+    this.addCommand({ id: 'insert-table-label', name: t('插入表格编号标记', 'Insert table label'), editorCallback: editor => this.insertToken(editor, '@#tab{}', 6) });
+    this.addCommand({ id: 'insert-addon-label', name: t('插入通用附注编号标记', 'Insert note label'), editorCallback: editor => this.insertToken(editor, '@#add{}', 6) });
+    this.addCommand({ id: 'insert-definition-label', name: t('插入定义编号标记', 'Insert definition label'), editorCallback: editor => this.insertToken(editor, '@#def{}', 6) });
+    this.addCommand({ id: 'insert-theorem-label', name: t('插入定理编号标记', 'Insert theorem label'), editorCallback: editor => this.insertToken(editor, '@#thm{}', 6) });
+    this.addCommand({ id: 'mark-selected-target', name: t('将选中内容设为引用目标', 'Mark selection as a reference target'), editorCallback: editor => this.targetMarker.markEditor(editor) });
+    this.addCommand({ id: 'convert-selected-reference', name: t('转换选中的引用', 'Convert selected reference'), editorCallback: editor => this.converter.convertEditor(editor) });
+    this.addCommand({ id: 'return-to-buoy', name: t('返回上一个浮标', 'Return to previous buoy'), checkCallback: checking => {
       const view = this.app.workspace.getActiveViewOfType(MarkdownView);
       const path = view?.file?.path;
       const points = this.returnPoints();
@@ -124,7 +162,7 @@ export default class ReferenceBuoysPlugin extends Plugin {
       if (!checking) void this.returnTo(points.at(-1)!, view);
       return true;
     } });
-    this.addCommand({ id: 'clear-note-buoys', name: '清除此篇笔记的返回浮标', callback: () => {
+    this.addCommand({ id: 'clear-note-buoys', name: t('清除此篇笔记的返回浮标', 'Clear return buoys in this note'), callback: () => {
       const path = this.app.workspace.getActiveFile()?.path;
       if (path) this.clearBuoys(path);
     } });
@@ -135,6 +173,9 @@ export default class ReferenceBuoysPlugin extends Plugin {
   onunload(): void {
     this.disposed = true; this.jumpGeneration++; this.followGeneration++;
     if (this.uiTimer !== undefined) window.clearTimeout(this.uiTimer);
+    this.renames?.destroy(); this.graphs?.destroy();
+    for (const events of this.targetEvents.values()) events.abort();
+    this.targetEvents.clear();
     this.outline?.destroy();
     this.previews?.destroy();
     this.converter?.destroy();
@@ -148,6 +189,12 @@ export default class ReferenceBuoysPlugin extends Plugin {
     this.anchorSources.clear(); this.editors.clear();
   }
   async saveSettings(): Promise<void> {
+    if (currentLanguage() !== this.language) {
+      this.language = currentLanguage();
+      for (const editor of this.editors.keys()) if (editor.dom.isConnected) editor.dispatch({});
+      for (const [element, {ref}] of this.referenceElements) if (element.isConnected) element.textContent = displayReference(ref);
+      this.graphs?.changed();
+    }
     this.refreshPanels();
     this.outline?.refresh();
     await this.saveData({ settings: this.settings });
@@ -167,23 +214,36 @@ export default class ReferenceBuoysPlugin extends Plugin {
     if (index) {
       if (this.cache.get(path) !== index) this.pendingIndexes.delete(path);
       this.cache.set(path, index); if (!this.anchorSources.has(path)) this.anchorSources.set(path, index.source);
+      this.pruneIndexes();
     }
     this.mobileSelection?.refresh();
   }
-  forgetEditor(cm: EditorView): void { this.editors.delete(cm); }
+  forgetEditor(cm: EditorView): void { this.editors.delete(cm); this.pruneIndexes(); }
+  private pruneIndexes(): void {
+    if (this.cache.size <= 12) return;
+    const live = new Set(this.editors.values());
+    for (const path of this.cache.keys()) {
+      if (this.cache.size <= 12) break;
+      if (live.has(path) || this.points.get(path)?.length || this.previews?.usesPath(path)) continue;
+      this.cache.delete(path);
+      this.anchorSources.delete(path);
+    }
+  }
   editorChanged(update: ViewUpdate): void {
     const path = update.state.field(editorInfoField, false)?.file?.path;
     if (!path) return;
     const oldPath = this.editors.get(update.view);
-    const oldSource = update.startState.doc.toString();
+    const oldSource = update.startState.field(indexField).source;
     const current = this.anchorSources.get(path);
     // A second pane receives the same edit too; map each file's anchors only once.
     if (oldPath === path && (current === undefined || current === oldSource)) this.mapPositions(path, update.changes, update.state.field(indexField).source);
     this.editors.set(update.view, path);
     this.cache.set(path, update.state.field(indexField));
     this.pendingIndexes.delete(path);
-    this.anchorSources.set(path, update.state.doc.toString());
+    this.anchorSources.set(path, update.state.field(indexField).source);
+    if (oldPath !== path) this.pruneIndexes();
     this.mobileSelection?.refresh();
+    this.graphs?.changed(path);
     this.updatePointDescriptions(path);
     this.scheduleUI(path);
   }
@@ -214,7 +274,8 @@ export default class ReferenceBuoysPlugin extends Plugin {
       const index = cm.state.field(indexField, false);
       if (index) return index;
     }
-    if (this.cache.has(path)) return this.cache.get(path);
+    const cached = this.cache.get(path);
+    if (cached) { this.cache.delete(path); this.cache.set(path, cached); return cached; }
     const existing = this.pendingIndexes.get(path);
     if (existing) return existing;
     // A one-off folder lookup only needs matching passages. Keep unopened
@@ -228,7 +289,7 @@ export default class ReferenceBuoysPlugin extends Plugin {
       if (this.disposed || this.app.vault.getAbstractFileByPath(path) !== file) return undefined;
       if (this.pendingIndexes.get(path) !== pending) return this.getIndex(path);
       const index = indexDocument(source);
-      this.cache.set(path, index); return index;
+      this.cache.set(path, index); this.pruneIndexes(); return index;
     }).finally(() => { if (this.pendingIndexes.get(path) === pending) this.pendingIndexes.delete(path); });
     this.pendingIndexes.set(path, pending);
     return pending;
@@ -310,8 +371,8 @@ export default class ReferenceBuoysPlugin extends Plugin {
       if (!cm) return;
       event.preventDefault();
       const menu = new Menu();
-      menu.addItem(item => item.setTitle('编辑引用').setIcon('pencil').onClick(() => this.editReference(cm, ref)));
-      menu.addItem(item => item.setTitle('预览引用').setIcon('scan-eye').onClick(() => { this.previewReference(el, ref, origin()); }));
+      menu.addItem(item => item.setTitle(t('编辑引用', 'Edit reference')).setIcon('pencil').onClick(() => this.editReference(cm, ref)));
+      menu.addItem(item => item.setTitle(t('预览引用', 'Preview reference')).setIcon('scan-eye').onClick(() => { this.previewReference(el, ref, origin()); }));
       menu.showAtMouseEvent(event);
     });
   }
@@ -404,7 +465,7 @@ export default class ReferenceBuoysPlugin extends Plugin {
     if (generation !== this.followGeneration) return false;
     this.navigating = true;
     try { return Boolean(await this.performJump(target, origin, targetPath, () => !this.disposed && generation === this.followGeneration)); }
-    catch (error) { console.error('Reference Buoys: navigation failed', error); new Notice('无法打开目标笔记，请重试。'); return false; }
+    catch (error) { console.error('Reference Buoys: navigation failed', error); new Notice(t('无法打开目标笔记，请重试。', 'Could not open the target note. Please try again.')); return false; }
     finally { this.navigating = false; }
   }
   private resolveJumpTarget(index: DocumentIndex | undefined, target: JumpTarget) {
@@ -424,7 +485,7 @@ export default class ReferenceBuoysPlugin extends Plugin {
     let view = this.viewForOrigin(origin);
     if (!view) {
       const file = this.app.vault.getAbstractFileByPath(origin.path);
-      if (!(file instanceof TFile)) { new Notice('这篇笔记已不存在。'); return; }
+      if (!(file instanceof TFile)) { new Notice(t('这篇笔记已不存在。', 'This note no longer exists.')); return; }
       const leaf = this.app.workspace.getLeaf(false);
       if (!currentRequest()) return;
       await leaf.openFile(file);
@@ -438,12 +499,12 @@ export default class ReferenceBuoysPlugin extends Plugin {
       const hit = target.mention;
       const definitionIndex = hit.targetPath === targetPath ? destinationIndex : await this.getIndex(hit.targetPath);
       const definitions = definitionIndex?.byKey.get(hit.key);
-      if (!definitions?.some(item => item.kind === 'equation' && (definitions.length === 1 || item.from === hit.targetFrom))) return;
+      if (!definitions?.some(item => definitions.length === 1 || item.from === hit.targetFrom)) return;
     }
     const current = this.resolveJumpTarget(destinationIndex, target);
     if (!currentRequest() || view.file?.path !== origin.path) return;
     if (!current || !index || !destinationIndex) {
-      if (target.kind !== 'mention') new Notice('目标已变化，请重新预览后跳转。');
+      if (target.kind !== 'mention') new Notice(t('目标已变化，请重新预览后跳转。', 'The target changed. Preview it again before jumping.'));
       return;
     }
     const cm = view.getMode() === 'source' ? this.cmForView(view) : undefined;
@@ -482,7 +543,7 @@ export default class ReferenceBuoysPlugin extends Plugin {
     const originLeaf = view.leaf;
     if (targetPath !== origin.path) {
       const file = this.app.vault.getAbstractFileByPath(targetPath);
-      if (!(file instanceof TFile)) { new Notice('目标笔记已不存在。'); return; }
+      if (!(file instanceof TFile)) { new Notice(t('目标笔记已不存在。', 'The target note no longer exists.')); return; }
       const destinationLeaf = this.app.workspace.getLeaf('tab');
       try {
         await destinationLeaf.openFile(file, { active: false, eState: { line: current.line } });
@@ -526,12 +587,12 @@ export default class ReferenceBuoysPlugin extends Plugin {
     if (this.navigating || this.disposed) return;
     this.navigating = true;
     try { await this.performReturn(point, preferred); }
-    catch (error) { console.error('Reference Buoys: return failed', error); new Notice('无法返回原笔记，浮标已保留。'); }
+    catch (error) { console.error('Reference Buoys: return failed', error); new Notice(t('无法返回原笔记，浮标已保留。', 'Could not return to the note. The buoy is still available.')); }
     finally { this.navigating = false; }
   }
   private async performReturn(point: ReturnPoint, preferred?: MarkdownView): Promise<void> {
     const file = this.app.vault.getAbstractFileByPath(point.path);
-    if (!(file instanceof TFile)) { new Notice('原笔记已不存在。'); return; }
+    if (!(file instanceof TFile)) { new Notice(t('原笔记已不存在。', 'The original note no longer exists.')); return; }
     const original = this.originLeaves.get(point.id);
     const liveOriginal = original && this.app.workspace.getLeavesOfType('markdown').includes(original) ? original : undefined;
     let view = liveOriginal?.view instanceof MarkdownView && liveOriginal.view.file?.path === point.path
@@ -543,7 +604,7 @@ export default class ReferenceBuoysPlugin extends Plugin {
       if (leaf.view instanceof MarkdownView && leaf.view.file?.path === point.path) view = leaf.view;
     }
     if (!view) return;
-    this.previews.hideForNavigation();
+    this.previews.closeTransient();
     this.app.workspace.setActiveLeaf(view.leaf, { focus: !this.isMobile });
     const cm = this.cmForView(view);
     const generation = ++this.jumpGeneration;
@@ -571,7 +632,7 @@ export default class ReferenceBuoysPlugin extends Plugin {
       };
       restore(); window.setTimeout(restore, 80); window.setTimeout(restore, 180);
     }
-    if (point.lost) new Notice('出发处的原文已被删除，已返回附近位置。');
+    if (point.lost) new Notice(t('出发处的原文已被删除，已返回附近位置。', 'The original text was removed. Returned to a nearby position.'));
     this.previews.setActivePath(point.path);
     this.removeBuoy(point);
   }
@@ -647,8 +708,8 @@ export default class ReferenceBuoysPlugin extends Plugin {
           if (!el.isConnected) continue;
           const count = index?.byKey.get(ref.key)?.length ?? 0;
           el.classList.toggle('is-missing', count === 0); el.classList.toggle('is-ambiguous', count > 1);
-          if (count === 0) el.setAttribute('aria-description', ref.noteName ? `在「${ref.noteName}」中未找到目标` : '当前笔记中未找到目标');
-          else if (count > 1) el.setAttribute('aria-description', '存在重复编号');
+          if (count === 0) el.setAttribute('aria-description', ref.noteName ? t(`在「${ref.noteName}」中未找到目标`, `Target not found in ${ref.noteName}`) : t('当前笔记中未找到目标', 'Target not found in this note'));
+          else if (count > 1) el.setAttribute('aria-description', t('存在重复编号', 'Duplicate label'));
           else el.removeAttribute('aria-description');
         }
       } catch (error) { console.error('Reference Buoys: reference status failed', error); }
@@ -705,7 +766,8 @@ export default class ReferenceBuoysPlugin extends Plugin {
         fragment.append(doc.createTextNode(text.slice(cursor, match.index)));
         const element = createDetachedEl(doc, token.definition ? 'span' : 'button');
         element.className = token.definition ? 'reflo-caption-label' : `reflo-reference reflo-${token.kind}`;
-        element.textContent = token.definition ? displayName(token) : `（${displayName(token)}）`;
+        element.textContent = displayReference(token);
+        if (token.definition) element.dataset.refloKey = token.key;
         bindPreviewSource(element, match[0], 'reference');
         if (!token.definition) {
           element.setAttribute('type', 'button');
@@ -720,5 +782,5 @@ export default class ReferenceBuoysPlugin extends Plugin {
 
 function headingAt(source: string, position: number): string {
   const headings = [...source.slice(0, position).matchAll(/^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$/gm)];
-  return headings.at(-1)?.[1] ?? '正文';
+  return headings.at(-1)?.[1] ?? t('正文', 'Body');
 }

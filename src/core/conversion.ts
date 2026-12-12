@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n';
 import { kindName, referenceSource, type DocumentIndex, type Span, type TargetKind } from './model';
 import { indexDocument } from './parser';
 import { isRecord } from './saved-data';
@@ -49,10 +50,10 @@ export function loadProfiles(raw: unknown): ConversionProfile[] {
 }
 
 export function templateError(pattern: string): string | undefined {
-  if (!pattern.trim()) return '请输入模板，例如 式({n})。';
-  if (pattern.length > 200 || /[\r\n]/.test(pattern)) return '模板需要在一行内，长度不超过 200 字符。';
-  if (!pattern.includes('{n}')) return '模板至少需要一个 {n} 来提取编号。';
-  if (/[{}]/.test(pattern.replace(/\{(?:n|\*)\}/g, ''))) return '只支持 {n}（编号）和 {*}（忽略内容）占位符。';
+  if (!pattern.trim()) return translate('请输入模板，例如 式({n})。', 'Enter a template, e.g. Eq. ({n}).');
+  if (pattern.length > 200 || /[\r\n]/.test(pattern)) return translate('模板需要在一行内，长度不超过 200 字符。', 'Use one line of up to 200 characters.');
+  if (!pattern.includes('{n}')) return translate('模板至少需要一个 {n} 来提取编号。', 'Include at least one {n} to match a label.');
+  if (/[{}]/.test(pattern.replace(/\{(?:n|\*)\}/g, ''))) return translate('只支持 {n}（编号）和 {*}（忽略内容）占位符。', 'Only {n} for labels and {*} for ignored text are supported.');
 }
 
 const labelSyntax = /^[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*(?:\([A-Za-z0-9]+\))?$/;
@@ -97,10 +98,10 @@ function extractLabel(input: string, pattern: string): { label?: string; error?:
   for (let t = tokens.length - 1; t >= 0; t--) {
     const token = tokens[t], row = table[t], next = table[t + 1];
     for (let p = length; p >= 0; p--) {
-      if (++operations > 500_000) return { error: '模板匹配过于复杂，请增加固定文字或减少占位符。' };
+      if (++operations > 500_000) return { error: translate('模板匹配过于复杂，请增加固定文字或减少占位符。', 'Matching is too complex. Add literal text or use fewer placeholders.') };
       if (token.type === 'label') {
         for (const end of ends[p]) {
-          if (++operations > 500_000) return { error: '模板匹配过于复杂，请增加固定文字或减少占位符。' };
+          if (++operations > 500_000) return { error: translate('模板匹配过于复杂，请增加固定文字或减少占位符。', 'Matching is too complex. Add literal text or use fewer placeholders.') };
           if (next[end]) { row[p] = 1; break; }
         }
       } else if (token.type === 'literal') row[p] = Number(p < length && canonical(input[p]) === token.char && Boolean(next[p + 1]));
@@ -123,8 +124,8 @@ function extractLabel(input: string, pattern: string): { label?: string; error?:
         if (labels.size > 1) {
           const repeated = tokens.filter(t => t.type === 'label').length > 1;
           return { error: repeated
-            ? `多个 {n} 提取到不一致或不明确的编号：${[...labels].join('、')}。不同写法可改用 {*} 忽略。`
-            : '占位符可以提取出不同编号，请在 {n} 周围增加固定文字或括号。' };
+            ? translate(`多个 {n} 提取到不一致或不明确的编号：${[...labels].join('、')}。不同写法可改用 {*} 忽略。`, `Repeated {n} labels differ or are ambiguous (${[...labels].join(', ')}). Use {*} to skip alternate spellings.`)
+            : translate('占位符可以提取出不同编号，请在 {n} 周围增加固定文字或括号。', 'More than one label matches. Add literal text or brackets around {n}.') };
         }
         pending.push([t + 1, end]);
       }
@@ -140,7 +141,7 @@ function extractLabel(input: string, pattern: string): { label?: string; error?:
 /** Anchored matching on one explicitly selected reference, never a document search. */
 export function analyzeSelectedReference(text: string, profile: ConversionProfile): ConversionAnalysis {
   if (!text.trim() || text.length > 500 || /[\r\n]/.test(text)) return { matches: [] };
-  if ((text.match(/\[\[|［［/g) ?? []).length > 1) return { matches: [], error: '请一次只选中一个完整引用。' };
+  if ((text.match(/\[\[|［［/g) ?? []).length > 1) return { matches: [], error: translate('请一次只选中一个完整引用。', 'Select one complete reference at a time.') };
   const leading = /^\s*/.exec(text)![0], trailing = /\s*$/.exec(text)![0];
   const input = text.trim();
   const templates = [...(profile.includePresets ? PRESET_TEMPLATES : []), ...profile.templates];
@@ -172,16 +173,16 @@ export function analyzeDocumentSelection(index: DocumentIndex, range: Span, prof
     // Code, comments, metadata and display math do not have this exact shape.
     // Containment also prevents replacing a fragment inside a larger formula.
     if (span.from < range.from || span.to > range.to || !label || !validLabel(label)) {
-      return { matches: [], error: '代码和公式内容保持原样。若是用 $…$ 排版的引用编号，请连同完整引用一起选中并匹配模板。' };
+      return { matches: [], error: translate('代码和公式内容保持原样。若是用 $…$ 排版的引用编号，请连同完整引用一起选中并匹配模板。', 'Code and equations are protected. For a label inside $…$, select the entire reference and match it with a template.') };
     }
     mathLabels.push(label);
   }
-  if (index.references.some(overlaps)) return { matches: [], error: '所选内容已包含标准引用。' };
+  if (index.references.some(overlaps)) return { matches: [], error: translate('所选内容已包含标准引用。', 'The selection already contains a standard reference.') };
   const analysis = analyzeSelectedReference(index.source.slice(range.from, range.to), profile);
   if (!mathLabels.length || !analysis.matches.length) return analysis;
   const matches = analysis.matches.filter(match => mathLabels.every(label => label === match.label));
   return matches.length ? { matches } : {
-    matches: [], error: '所选行内数学中的编号与模板提取的编号不一致，已保留原文。'
+    matches: [], error: translate('所选行内数学中的编号与模板提取的编号不一致，已保留原文。', 'The inline math label differs from the extracted label. The selection was left unchanged.')
   };
 }
 
@@ -191,20 +192,20 @@ export function analyzeTargetSelection(index: DocumentIndex, range: Span, profil
   const analysis = analyzeDocumentSelection(index, range, profile);
   if (!analysis.matches.length) return analysis;
   const typed = analysis.matches.filter(match => match.kind !== 'equation');
-  if (!typed.length) return { matches: [], error: '公式目标请在公式中使用 \\tag{编号}；Ctrl+Alt 拖选用于图、表和内容块的编号标记。' };
+  if (!typed.length) return { matches: [], error: translate('公式目标请在公式中使用 \\tag{编号}；Ctrl+Alt 拖选用于图、表和内容块的编号标记。', 'Use \\tag{label} in equations. Ctrl+Alt+drag labels figures, tables and other blocks.') };
   const matches = typed.map(match => ({ ...match, replacement: match.replacement.replace('@', '@#') })).filter(match => {
     const updated = indexDocument(index.source.slice(0, range.from) + match.replacement + index.source.slice(range.to));
     const markerFrom = range.from + match.replacement.indexOf('@#');
     return updated.targets.some(target => target.kind === match.kind && target.label === match.label && target.definition?.from === markerFrom);
   });
-  return matches.length ? { matches } : { matches: [], error: '请选中内容块下方、行首的编号文字；图编号需紧接图片，表编号需紧接表格。原文已保留。' };
+  return matches.length ? { matches } : { matches: [], error: translate('请选中内容块下方、行首的编号文字；图编号需紧接图片，表编号需紧接表格。原文已保留。', 'Select the label at the start of a line immediately below its block, image or table. No text was changed.') };
 }
 
 /** Local suggestion from one example; callers keep it editable and require an explicit save. */
 export function suggestTemplate(sample: string, label: string, kind: TargetKind): { pattern?: string; error?: string } {
   label = label.trim(); sample = sample.trim();
-  if (!validLabel(label)) return { error: '请输入完整编号，例如 1.1.4 或 1.13a。' };
-  if (!sample || sample.length > 500 || /[\r\n{}]/.test(sample)) return { error: '请粘贴一行原始引用，不包含占位符。' };
+  if (!validLabel(label)) return { error: translate('请输入完整编号，例如 1.1.4 或 1.13a。', 'Enter a complete label, e.g. 1.1.4 or 1.13a.') };
+  if (!sample || sample.length > 500 || /[\r\n{}]/.test(sample)) return { error: translate('请粘贴一行原始引用，不包含占位符。', 'Paste one line of original text without placeholders.') };
   const part = (text: string) => {
     let result = '';
     for (let i = 0; i < text.length;) {
@@ -226,9 +227,9 @@ export function suggestTemplate(sample: string, label: string, kind: TargetKind)
     pattern = part(wiki[1]) + anchorPattern + wiki[3] + part(wiki[4]) + part(wiki[5]);
   } else pattern = part(sample);
   const error = templateError(pattern);
-  if (error) return { error: pattern.includes('{n}') ? error : '示例中没有找到这个完整编号，请检查实际编号。' };
+  if (error) return { error: pattern.includes('{n}') ? error : translate('示例中没有找到这个完整编号，请检查实际编号。', 'The example does not contain this exact label. Check the label.') };
   const trial = analyzeSelectedReference(sample, { id: '', name: '', includePresets: false, templates: [{ pattern, kind }] });
-  if (trial.matches.length !== 1 || trial.matches[0].label !== label) return { error: trial.error ?? '无法确定模板，请手动填写。' };
+  if (trial.matches.length !== 1 || trial.matches[0].label !== label) return { error: trial.error ?? translate('无法确定模板，请手动填写。', 'Could not infer a template. Enter one manually.') };
   return { pattern };
 }
 

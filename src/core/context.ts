@@ -1,4 +1,4 @@
-import { displayName, type DocumentIndex, type Reference, type Span } from './model';
+import { displayReference, type DocumentIndex, type Reference, type Span } from './model';
 
 interface Block extends Span { hidden: boolean }
 interface ContextIndex { blocks: Block[]; atomic: Span[] }
@@ -46,7 +46,7 @@ export function contextMarkdown(index: DocumentIndex, span: Span,
     const ref = references[at];
     if (ref.from < from || ref.to > to) continue;
     // Keep literal labels literal when they contain Markdown punctuation.
-    const label = ref.definition ? displayName(ref) : `（${displayName(ref)}）`;
+    const label = displayReference(ref);
     const rendered = replace ? replace(ref, label) : label.replace(/[\\`*_[\]<>]/g, '\\$&');
     result += index.source.slice(cursor, ref.from) + rendered;
     cursor = ref.to;
@@ -159,7 +159,8 @@ function merge(spans: Span[]): Span[] {
   }
   return merged;
 }
-function firstEndingAfter(spans: Span[], at: number): number {
+/** Non-overlapping source spans, in document order. */
+export function firstEndingAfter(spans: Span[], at: number): number {
   let low = 0, high = spans.length;
   while (low < high) { const mid = (low + high) >>> 1; if (spans[mid].to <= at) low = mid + 1; else high = mid; }
   return low;

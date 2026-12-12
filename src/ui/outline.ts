@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { MarkdownView } from 'obsidian';
 import type { HeadingTarget, PreviewReference } from '../core/headings';
 import type { DocumentIndex } from '../core/model';
@@ -208,7 +209,7 @@ export class OutlinePreviews {
           if (this.active === binding) this.cancel(pane);
           binding.path = path; binding.heading = heading;
         }
-        binding.button.setAttribute('aria-label', `预览章节：${rowLabel(row)}`);
+        binding.button.setAttribute('aria-label', `${t('预览章节：', 'Preview section: ')}${rowLabel(row)}`);
         // Native search/rerender may clear a row without replacing its selfEl.
         if (binding.button.parentElement !== row) row.appendChild(binding.button);
       }
@@ -217,7 +218,7 @@ export class OutlinePreviews {
     for (const [row, heading] of matches) if (!pane.bindings.has(row) && pane.root.contains(row)) {
       const button = createDetachedEl(row.ownerDocument, 'button');
       button.type = 'button'; button.className = 'reflo-outline-trigger'; button.textContent = '•'; button.draggable = false;
-      button.setAttribute('aria-label', `预览章节：${rowLabel(row)}`);
+      button.setAttribute('aria-label', `${t('预览章节：', 'Preview section: ')}${rowLabel(row)}`);
       const binding: Binding = { pane, row, button, path, heading, abort: new AbortController() };
       pane.bindings.set(row, binding);
       this.listen(binding);

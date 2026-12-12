@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { Notice, type App } from 'obsidian';
 import { indexDocument, parseReference } from '../core/parser';
 import { referenceSource } from '../core/model';
@@ -28,11 +29,11 @@ export type FormulaReferenceResult = { source: string } | { reason: string };
 /** Generate only syntax that resolves back to this exact note and equation. */
 export function formulaReferenceSource(label: string, sourcePath: string, destinationPath: string): FormulaReferenceResult {
   if (!/\.md$/i.test(sourcePath) || !/\.md$/i.test(destinationPath)) {
-    return { reason: '请先打开要粘贴引用的 Markdown 笔记。' };
+    return { reason: t('请先打开要粘贴引用的 Markdown 笔记。', 'Open the Markdown note where you want to paste the reference.') };
   }
   const folder = (path: string) => path.slice(0, path.lastIndexOf('/') + 1);
   if (folder(sourcePath) !== folder(destinationPath)) {
-    return { reason: '当前笔记与公式不在同一文件夹，现有编号引用暂不支持跨目录。' };
+    return { reason: t('当前笔记与公式不在同一文件夹，现有编号引用暂不支持跨目录。', 'The active note and the equation must be in the same folder.') };
   }
   let noteName: string | undefined;
   if (sourcePath !== destinationPath) {
@@ -46,7 +47,7 @@ export function formulaReferenceSource(label: string, sourcePath: string, destin
   const parsed = parseReference(source);
   if (!parsed || parsed.kind !== 'equation' || parsed.label !== label || parsed.definition
     || numberedReferencePath(destinationPath, parsed.noteName) !== sourcePath) {
-    return { reason: '这个编号或笔记名无法用现有编号引用语法表示。' };
+    return { reason: t('这个编号或笔记名无法用现有编号引用语法表示。', 'This label or note name cannot be used in a numbered reference.') };
   }
   return { source };
 }
@@ -102,9 +103,9 @@ export function attachFormulaReferenceCopy(root: HTMLElement, options: FormulaRe
       binding.button.classList.add('is-copied');
       if (binding.timer !== undefined) win.clearTimeout(binding.timer);
       binding.timer = win.setTimeout(() => binding.button.classList.remove('is-copied'), 1100);
-      notify(`已复制 ${result.source}`);
+      notify(`${t('已复制', 'Copied')} ${result.source}`);
     } catch {
-      if (!disposed) notify('复制失败，请重试。');
+      if (!disposed) notify(t('复制失败，请重试。', 'Copy failed. Try again.'));
     } finally { binding.copying = false; }
   };
   const sourceLabels = (source: PreviewSourceBinding): string[] => {
@@ -138,7 +139,7 @@ export function attachFormulaReferenceCopy(root: HTMLElement, options: FormulaRe
         if (previous) remove(previous);
         const button = createDetachedEl(doc, 'button');
         button.type = 'button'; button.className = 'reflo-formula-reference-copy';
-        button.setAttribute('aria-label', `复制公式引用：${label}`);
+        button.setAttribute('aria-label', `${t('复制公式引用：', 'Copy equation reference: ')}${label}`);
         button.dataset.label = label;
         button.draggable = false;
         const binding: CopyBinding = { math, cell, button, label, abort: new AbortController(), copying: false };

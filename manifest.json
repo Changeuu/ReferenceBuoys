@@ -1,9 +1,9 @@
 {
   "id": "reference-buoys",
   "name": "Reference Buoys",
-  "version": "1.0.1",
+  "version": "2.0.0",
   "minAppVersion": "1.8.0",
-  "description": "Preview equations, figures, tables, and headings, pin them side by side, and jump back to where you were reading.",
+  "description": "Preview equations, figures, tables, and headings, trace references across notes, and jump back to where you were reading.",
   "author": "Changeuu",
   "isDesktopOnly": false,
   "authorUrl": "https://github.com/Changeuu"

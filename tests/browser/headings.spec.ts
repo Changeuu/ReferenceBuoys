@@ -212,7 +212,7 @@ test.describe('touch heading context', () => {
     expect(current).toEqual(unchanged);
   });
 
-  test('a mobile cross-note heading expands around the heading and keeps context through minimize and restore', async ({ page }) => {
+  test('a mobile cross-note heading keeps the reading position during a round trip between preview sizes', async ({ page }) => {
     await page.goto('/?mobile'); await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
     await seedSectionContext(page, true);
     const original = await originState(page);
@@ -223,9 +223,9 @@ test.describe('touch heading context', () => {
     await popup.getByRole('button', { name: '展开上下文', exact: true }).tap();
     await expectHeadingAnchor(reader, sectionNote);
     const scroll = await reader.evaluate(el => el.scrollTop);
-    await popup.getByRole('button', { name: '收起预览', exact: true }).tap();
-    await expect(popup).toBeHidden();
-    await page.locator('.reflo-mobile-preview-tab').tap();
+    await popup.getByRole('button', { name: '放大预览', exact: true }).tap();
+    await expect(reader).toBeVisible();
+    await popup.getByRole('button', { name: '还原大小', exact: true }).tap();
     await expect(popup).toBeVisible();
     await expect.poll(() => reader.evaluate(el => el.scrollTop)).toBe(scroll);
     await expect(reader.getByRole('heading', { name: '目标章节', exact: true })).toHaveCount(1);
@@ -446,20 +446,21 @@ test('failed cross-file opens preserve return markers and never create a failed-
   expect(await page.evaluate(() => window.lab.view.file.path)).toBe('引用浮标体验.md');
 });
 
-test('mobile native heading links reuse the collapsible panel and compact cross-note returns', async ({ page }) => {
+test('mobile native heading links can reopen after closing and leave only the cross-note return marker', async ({ page }) => {
   await page.goto('/?mobile'); await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await page.setViewportSize({ width: 412, height: 915 }); await seed(page);
   await page.locator('.cm-hmd-internal-link').filter({ hasText: '能量章节' }).click();
   const popup = page.locator('.reflo-preview');
   await expect(popup).toContainText('Energy body');
-  await popup.getByRole('button', { name: '收起预览', exact: true }).click();
-  await expect(popup).toBeHidden();
-  await page.locator('.reflo-mobile-preview-tab').click();
+  await popup.getByRole('button', { name: '关闭预览', exact: true }).click();
+  await expect(page.locator('.reflo-preview,.reflo-mobile-preview-tab')).toHaveCount(0);
+  await page.locator('.cm-hmd-internal-link').filter({ hasText: '能量章节' }).click();
+  await expect(popup).toContainText('Energy body');
   await popup.getByRole('button', { name: '跳到原文并留下返回浮标', exact: true }).click();
   expect(await page.evaluate(() => window.lab.app.workspace.getActiveFile().path)).toBe('B.md');
   expect(await page.evaluate(() => window.lab.view.file.path)).toBe('引用浮标体验.md');
   await expect(page.locator('.reflo-mobile-buoy:visible')).toHaveText('↩ 1');
-  await expect(page.locator('.reflo-mobile-preview-tab')).toBeVisible();
+  await expect(page.locator('.reflo-preview,.reflo-mobile-preview-tab')).toHaveCount(0);
   await page.screenshot({ path: '.qa/heading-mobile.png' });
   await page.locator('.reflo-mobile-buoy:visible').click();
   expect(await page.evaluate(() => window.lab.app.workspace.getActiveFile().path)).toBe('引用浮标体验.md');

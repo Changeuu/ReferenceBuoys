@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 interface MathRow { source: string; cells: string[]; tags: string[] }
 export interface FocusedMath { math: string; omittedRows: number }
 
@@ -28,7 +29,7 @@ export function focusMath(math: string, label: string): FocusedMath | undefined 
     if (keep.has(i)) { parts.push(rows[i++].source); continue; }
     const from = i;
     while (i < rows.length && !keep.has(i)) i++;
-    parts.push(`&\\text{⋯ 省略 ${i - from} 行 ⋯}\\notag`);
+    parts.push(`&\\text{⋯ ${t(`省略 ${i - from} 行`, `${i - from} ${i - from === 1 ? 'line' : 'lines'} omitted`)} ⋯}\\notag`);
   }
   return { math: `\\begin{${outer[1]}}\n${parts.join('\n\\\\\n')}\n\\end{${outer[1]}}`, omittedRows };
 }

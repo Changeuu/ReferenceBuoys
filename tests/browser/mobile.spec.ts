@@ -31,8 +31,9 @@ test.beforeEach(async ({ page }) => {
   }, source);
 });
 
-test('touch opens a minimal preview; collapse and restore do not jump or focus the editor', async ({ page }) => {
-  await page.getByRole('button', { name: '（式 1.13a）', exact: true }).tap();
+test('the mobile close control is easy to tap and repeated dismissal leaves no restore tab', async ({ page }) => {
+  const reference = page.getByRole('button', { name: '（式 1.13a）', exact: true });
+  await reference.tap();
   const card = page.locator('.reflo-mobile-preview');
   await expect(card).toBeVisible();
   await expect(card.locator('mjx-container')).toHaveCount(1);
@@ -40,18 +41,24 @@ test('touch opens a minimal preview; collapse and restore do not jump or focus t
   await expect(card.locator('.reflo-preview-controls button')).toHaveCount(2);
   expect(await page.evaluate(() => window.lab.plugin.points.size)).toBe(0);
   expect(await page.evaluate(() => window.lab.cm.hasFocus)).toBe(false);
-  await card.getByRole('button', { name: '收起预览', exact: true }).tap();
-  await expect(card).toBeHidden();
-  const tab = page.getByRole('button', { name: '恢复预览：式 1.13a', exact: true });
-  await expect(tab).toBeVisible();
-  await tab.tap();
-  await expect(card).toBeVisible();
-  await expect(tab).toBeHidden();
-  await card.getByRole('button', { name: '关闭预览', exact: true }).tap();
-  await expect(page.locator('.reflo-mobile-preview,.reflo-mobile-preview-tab')).toHaveCount(0);
+  const close = card.getByRole('button', { name: '关闭预览', exact: true });
+  const hitArea = (await close.boundingBox())!;
+  const icon = (await close.locator('svg').boundingBox())!;
+  expect(Math.min(hitArea.width, hitArea.height)).toBeGreaterThanOrEqual(48);
+  expect(Math.min(icon.width, icon.height)).toBeGreaterThanOrEqual(24);
+  await close.tap({ position: { x: 7, y: hitArea.height / 2 } });
+  await expect(card).toHaveCount(0);
+  for (let i = 0; i < 3; i++) {
+    await reference.tap();
+    await expect(card).toHaveCount(1);
+    await close.tap();
+    await expect(page.locator('.reflo-mobile-preview,.reflo-mobile-preview-tab')).toHaveCount(0);
+  }
+  expect(await page.evaluate(() => window.lab.plugin.points.size)).toBe(0);
+  expect(await page.evaluate(() => window.lab.cm.hasFocus)).toBe(false);
 });
 
-test('a collapsed preview retains content, context and its scroll position', async ({ page }) => {
+test('scrolling inside a preview keeps the note still and tapping outside dismisses the whole reader', async ({ page }) => {
   await page.getByRole('button', { name: '（附 long）', exact: true }).tap();
   const card = page.locator('.reflo-mobile-preview'), body = card.locator('.reflo-preview-body');
   await expect(body.locator('pre')).toContainText('补充说明第 70 行');
@@ -60,35 +67,46 @@ test('a collapsed preview retains content, context and its scroll position', asy
   await expect(context).toBeVisible();
   await expect(context).not.toHaveAttribute('aria-busy', 'true');
   expect((await context.boundingBox())!.height).toBeGreaterThanOrEqual(64);
-  await context.evaluate(el => { el.scrollTop += 360; });
   const scroll = await context.evaluate(el => el.scrollTop);
-  expect(scroll).toBeGreaterThan(100);
-  await page.locator('.test-header').tap();
-  await expect(card).toBeHidden();
-  await page.locator('.reflo-mobile-preview-tab').tap();
-  await expect(card.locator('.reflo-preview-context')).toBeVisible();
-  expect(await context.evaluate(el => el.scrollTop)).toBe(scroll);
+  const noteScroll = await page.evaluate(() => window.lab.cm.scrollDOM.scrollTop);
+  const box = (await context.boundingBox())!;
+  const x = box.x + box.width / 2;
+  await swipe(page, { x, y: box.y + box.height * .8 }, { x, y: box.y + box.height * .2 });
+  await expect.poll(() => context.evaluate(el => el.scrollTop)).toBeGreaterThan(scroll + 30);
+  await expect(card).toBeVisible();
+  expect(await page.evaluate(() => window.lab.cm.scrollDOM.scrollTop)).toBe(noteScroll);
   await card.screenshot({ path: '.qa/mobile-context.png' });
+  await page.locator('.test-header').tap();
+  await expect(page.locator('.reflo-mobile-preview,.reflo-mobile-preview-tab,.reflo-context-page')).toHaveCount(0);
 });
 
-test('swiping a reference scrolls the note; swiping the preview header collapses it', async ({ page }) => {
+test('swiping a reference scrolls the note without opening a preview', async ({ page }) => {
   const ref = page.getByRole('button', { name: '（式 1.13a）', exact: true });
   const box = (await ref.boundingBox())!;
   await swipe(page, { x: box.x + 12, y: box.y + box.height / 2 }, { x: box.x + 12, y: box.y - 110 });
   await expect(page.locator('.reflo-mobile-preview')).toHaveCount(0);
   expect(await page.evaluate(() => window.lab.cm.scrollDOM.scrollTop)).toBeGreaterThan(20);
-  await page.evaluate(() => { window.lab.cm.scrollDOM.scrollTop = 0; });
+});
+
+for (const start of ['text', 'reference']) test(`a note swipe starting on ${start} closes a preview without blocking the scroll`, async ({ page }) => {
+  const ref = page.getByRole('button', { name: '（式 1.13a）', exact: true });
   await ref.tap();
   const card = page.locator('.reflo-mobile-preview');
-  const header = (await card.locator('.reflo-preview-header').boundingBox())!;
-  await swipe(page, { x: header.x + 30, y: header.y + 20 }, { x: header.x + 30, y: header.y + 100 });
-  await expect(card).toBeHidden();
-  await expect(page.locator('.reflo-mobile-preview-tab')).toBeVisible();
+  await expect(card).toBeVisible();
+  const origin = start === 'reference' ? ref : page.locator('.cm-line').filter({ hasText: '阅读段落 1。' });
+  const box = (await origin.boundingBox())!;
+  const from = { x: box.x + 12, y: box.y + box.height / 2 };
+  expect(from.y).toBeLessThan((await card.boundingBox())!.y);
+  await swipe(page, from, { x: from.x, y: from.y - 110 });
+  await expect.poll(() => page.evaluate(() => window.lab.cm.scrollDOM.scrollTop)).toBeGreaterThan(20);
+  await expect(page.locator('.reflo-mobile-preview,.reflo-mobile-preview-tab')).toHaveCount(0);
+  expect(await page.evaluate(() => window.lab.plugin.returnPoints().length)).toBe(0);
 });
 
 test('touch jumps keep compact directional markers and returning consumes only one', async ({ page }) => {
   await page.getByRole('button', { name: '（式 1.13a）', exact: true }).tap();
   await page.getByRole('button', { name: '跳到原文并留下返回浮标', exact: true }).tap();
+  await expect(page.locator('.reflo-mobile-preview,.reflo-mobile-preview-tab')).toHaveCount(0);
   const above = page.locator('[data-edge="top"] .reflo-mobile-buoy');
   await expect(above).toHaveText('↑ 1');
   await expect(page.locator('.reflo-buoy-excerpt,.reflo-buoys-header')).toHaveCount(0);
@@ -125,30 +143,37 @@ test('long press offers removal without jumping or showing context', async ({ pa
 
 test('one preview at a time fits portrait, landscape and a keyboard-sized viewport', async ({ page }) => {
   await page.getByRole('button', { name: '（式 1.13a）', exact: true }).tap();
-  await page.getByRole('button', { name: '收起预览', exact: true }).tap();
+  await expect(page.locator('.reflo-mobile-preview .reflo-preview-identity')).toContainText('式 1.13a');
   await page.getByRole('button', { name: '（附 long）', exact: true }).tap();
   await expect(page.locator('.reflo-mobile-preview')).toHaveCount(1);
-  await expect(page.locator('.reflo-mobile-preview-tab')).toHaveCount(1);
+  await expect(page.locator('.reflo-mobile-preview .reflo-preview-identity')).toContainText('附 long');
+  await expect(page.locator('.reflo-mobile-preview-tab')).toHaveCount(0);
   for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }, { width: 360, height: 340 }]) {
     await page.setViewportSize(viewport);
     const card = page.locator('.reflo-mobile-preview');
-    await expect.poll(async () => Math.round((await card.boundingBox())!.width)).toBe(viewport.width - 16);
+    await expect.poll(async () => {
+      const box = (await card.boundingBox())!;
+      return box.width >= Math.min(390, viewport.width) - 16 && box.x >= 0 && box.x + box.width <= viewport.width;
+    }).toBe(true);
     const box = (await card.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(0); expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
-    await expect(card.getByRole('button', { name: '收起预览', exact: true })).toBeInViewport();
+    await expect(card.getByRole('button', { name: '关闭预览', exact: true })).toBeInViewport();
     await expect(card.getByRole('button', { name: '跳到原文并留下返回浮标', exact: true })).toBeInViewport();
   }
   await page.screenshot({ path: '.qa/mobile-small-viewport.png' });
 });
 
-test('note switching hides the preview tab and unload clears temporary UI', async ({ page }) => {
-  await page.getByRole('button', { name: '（式 1.13a）', exact: true }).tap();
-  await page.getByRole('button', { name: '收起预览', exact: true }).tap();
+test('switching notes discards the preview even when returning, and unload clears a newly opened card', async ({ page }) => {
+  const ref = page.getByRole('button', { name: '（式 1.13a）', exact: true });
+  await ref.tap();
+  await expect(page.locator('.reflo-mobile-preview')).toBeVisible();
   await page.evaluate(() => window.lab.plugin.previews.setActivePath('another.md'));
-  await expect(page.locator('.reflo-mobile-preview-tab')).toBeHidden();
+  await expect(page.locator('.reflo-mobile-preview,.reflo-mobile-preview-tab')).toHaveCount(0);
   await page.evaluate(() => window.lab.plugin.previews.setActivePath(window.lab.file.path));
-  await expect(page.locator('.reflo-mobile-preview-tab')).toBeVisible();
+  await expect(page.locator('.reflo-mobile-preview,.reflo-mobile-preview-tab')).toHaveCount(0);
+  await ref.tap();
+  await expect(page.locator('.reflo-mobile-preview')).toBeVisible();
   await page.evaluate(() => { window.lab.plugin.onunload(); window.lab.plugin.unload(); });
   await expect(page.locator('.reflo-mobile-preview,.reflo-mobile-preview-tab,.reflo-mobile-buoys')).toHaveCount(0);
 });
@@ -218,18 +243,28 @@ test('many mobile markers remain individually reachable in a bounded stack', asy
   expect(await page.evaluate(() => window.lab.plugin.points.get(window.lab.file.path).some((p: any) => p.id === 1))).toBe(false);
 });
 
-test('switching notes cancels a pending mobile preview lookup', async ({ page }) => {
-  await page.evaluate(async () => {
+for (const action of ['switching notes', 'scrolling the note']) test(`${action} cancels a pending mobile preview lookup`, async ({ page }) => {
+  const connected = await page.evaluate(async action => {
     const { plugin, file, cm } = window.lab;
     const index = await window.lab.index(), ref = index.references.find((r: any) => r.label === '1.13a');
     const original = plugin.getIndex.bind(plugin);
     let resolve!: (value: any) => void;
     plugin.getIndex = () => new Promise(done => { resolve = done; });
-    const request = plugin.previews.open(document.querySelector('.reflo-reference'), ref, { path: file.path, from: ref.from, to: ref.to, cm });
-    plugin.previews.setActivePath('another.md');
+    const element = document.querySelector('.reflo-reference')!;
+    const request = plugin.previews.open(element, ref, { path: file.path, from: ref.from, to: ref.to, cm });
     plugin.getIndex = original;
+    if (action === 'scrolling the note') {
+      // Use a native scroll with no pointerdown. The original reference must
+      // stay connected so a detached trigger cannot mask a stale lookup.
+      await new Promise<void>(done => {
+        cm.scrollDOM.addEventListener('scroll', () => done(), { once: true });
+        cm.scrollDOM.scrollTop += 40;
+      });
+    } else plugin.previews.setActivePath('another.md');
     resolve(index);
     await request;
-  });
+    return element.isConnected;
+  }, action);
+  expect(connected).toBe(true);
   await expect(page.locator('.reflo-mobile-preview,.reflo-mobile-preview-tab')).toHaveCount(0);
 });

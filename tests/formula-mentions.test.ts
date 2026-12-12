@@ -32,6 +32,27 @@ test('the default reads only the definition and its known sibling source without
   assert.deepEqual(setup.reads, [path, 'Physics/来源.md']); assert.deepEqual(setup.enumerations, []);
 });
 
+test('reverse lookup keeps all six kinds with the same label separate in local and sibling notes', async () => {
+  const refs = ['@{1.1.b}', '@fig{1.1.b}', '@tab{1.1.b}', '@add{1.1.b}', '@def{1.1.b}', '@thm{1.1.b}'];
+  const siblingRefs = refs.map(raw => raw.replace('{', '{定义}{'));
+  const source = [
+    '$$x=1\\tag{1.1.b}$$', '![[field.png]]\n@#fig{1.1.b} 场线',
+    '| a | b |\n| --- | --- |\n| 1 | 2 |\n@#tab{1.1.b} 参数',
+    '补充内容。\n@#add{1.1.b}', '定义内容。\n@#def{1.1.b}', '定理内容。\n@#thm{1.1.b}', refs.join(' '),
+  ].join('\n\n');
+  const sibling = 'Physics/来源.md';
+  const setup = hostFor({ [path]: source, [sibling]: [...refs, ...siblingRefs].join(' ') });
+  const index = indexDocument(source);
+  assert.equal(index.targets.length, 6);
+  for (const [i, raw] of refs.entries()) {
+    const key = index.references.find(r => !r.definition && source.slice(r.from, r.to) === raw)!.key;
+    const target = index.byKey.get(key)![0];
+    const result = await queryFormulaMentions(setup.host, { path, key, from: target.from, label: target.label }, 'folder');
+    assert.equal(result.ambiguous, false);
+    assert.deepEqual(result.mentions.map(m => [m.path, m.raw]), [[path, raw], [sibling, siblingRefs[i]]]);
+  }
+});
+
 test('folder scope ignores other folders and descendants before reading and never confuses bare or differently qualified same numbers', async () => {
   const setup = hostFor({
     [path]: definition,

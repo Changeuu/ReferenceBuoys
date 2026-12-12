@@ -34,7 +34,9 @@ export function mentionsInDocument(index: DocumentIndex, path: string, target: F
     while (low + 1 < high) { const middle = (low + high) >>> 1; if (starts[middle] <= offset) low = middle; else high = middle; }
     return low;
   };
-  return index.references.filter(ref => ref.kind === 'equation' && !ref.definition && ref.key === target.key
+  // The key combines kind and user-assigned label. A definition and an equation
+  // with the same number have independent reference lists.
+  return index.references.filter(ref => !ref.definition && ref.key === target.key
     && numberedReferencePath(path, ref.noteName) === target.path).sort((a, b) => a.from - b.from).map((ref: Reference) => {
       const line = lineAt(ref.from), start = starts[line], end = (starts[line + 1] ?? index.source.length + 1) - 1;
       const text = index.source.slice(start, end).replace(/\r$/, '');
@@ -54,7 +56,7 @@ export async function queryFormulaMentions(host: FormulaMentionSource, target: F
   check(signal);
   const index = await host.getIndex(target.path); check(signal);
   const result: FormulaMentionResult = { state: 'ready', mentions: [], ambiguous: false, unreadablePaths: [] };
-  const definitions = index?.byKey.get(target.key)?.filter(candidate => candidate.kind === 'equation') ?? [];
+  const definitions = index?.byKey.get(target.key) ?? [];
   if (!index || !definitions.length) { result.state = 'missing'; return result; }
   if (!definitions.some(candidate => candidate.from === target.from)) { result.state = 'changed'; return result; }
   result.ambiguous = definitions.length > 1;

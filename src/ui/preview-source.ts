@@ -1,21 +1,24 @@
 import { MarkdownRenderer, type App, type Component } from 'obsidian';
-import { type DocumentIndex, type Reference, type Span } from '../core/model';
-import { contextMarkdown } from '../core/context';
+import { displayReference, type DocumentIndex, type Reference, type Span } from '../core/model';
+import type { HeadingReference, PreviewReference } from '../core/headings';
 import { indexDocument } from '../core/parser';
 import { createDetachedEl, createDetachedFragment } from './document-dom';
 
 export type PreviewSourceKind = 'math' | 'reference';
 export interface PreviewSourceBinding { raw: string; kind: PreviewSourceKind }
 export interface PreviewSourceOptions {
-  /** Keep normal Obsidian rendering, or show context references as plain labels. */
-  references?: 'source' | 'labels';
+  /** Context pages use selectable labels. Compact previews use inline buttons. */
+  references?: 'compact' | 'labels';
+  headingLinks?: boolean;
   /** Retain the surrounding document's literal/Markdown context for page slices. */
   index?: DocumentIndex;
   span?: Span;
 }
 interface MathToken extends Span { raw: string; display: boolean; math: string }
-interface Tokens { math: MathToken[]; references: Reference[] }
-interface Placeholder { value: string; raw: string; label: string }
+interface Tokens { math: MathToken[]; references: Reference[]; headings: HeadingReference[] }
+interface Placeholder { value: string; raw: string; label: string; ref?: PreviewReference; button: boolean }
+const links = new WeakMap<Element, PreviewReference>();
+export function previewLink(el: Element): PreviewReference | undefined { return links.get(el); }
 
 const bindings = new WeakMap<Element, PreviewSourceBinding>();
 const tokenCache = new WeakMap<DocumentIndex, Tokens>();
@@ -43,7 +46,7 @@ export function previewSource(el: Element): PreviewSourceBinding | undefined {
 export async function renderPreviewMarkdown(app: App, markdown: string, el: HTMLElement,
   path: string, component: Component, options: PreviewSourceOptions = {}): Promise<void> {
   renders.get(el)?.();
-  if (!markdown.includes('$') && (options.references !== 'labels' || !markdown.includes('@'))) {
+  if (!markdown.includes('$') && !markdown.includes('@') && !(options.headingLinks && markdown.includes('[['))) {
     await MarkdownRenderer.render(app, markdown, el, path, component);
     return;
   }
@@ -56,16 +59,27 @@ export async function renderPreviewMarkdown(app: App, markdown: string, el: HTML
   const references = within(all.references, span);
   const placeholders = new Map<string, Placeholder>();
   let rendered = markdown;
-  if (options.references === 'labels' && references.length) {
+  const headings = options.headingLinks ? within(all.headings, span) : [];
+  if (references.length || headings.length) {
     let prefix: string;
     do { prefix = `REFLOSOURCE${++serial}Q${Math.random().toString(36).slice(2)}TOKEN`; }
     while (markdown.includes(prefix));
-    rendered = contextMarkdown(index, span, (ref, label) => {
+    // Bypass body postprocessors for links in the preview. These only respond
+    // to explicit activation, so hovering never opens another preview.
+    let cursor = span.from;
+    rendered = '';
+    for (const ref of [...references, ...headings].sort((a, b) => a.from - b.from)) {
+      if (ref.from < cursor) continue;
       const value = `${prefix}${placeholders.size}END`;
       const raw = index.source.slice(ref.from, ref.to);
-      placeholders.set(value, { value, raw, label });
-      return value;
-    }, references);
+      const label = ref.kind === 'heading' ? ref.alias || ref.label : displayReference(ref);
+      const link = ref.kind === 'heading' || !ref.definition ? ref : undefined;
+      placeholders.set(value, { value, raw, label, ref: link,
+        button: options.references !== 'labels' && !!link && link.kind !== 'heading' });
+      rendered += index.source.slice(cursor, ref.from) + value;
+      cursor = ref.to;
+    }
+    rendered += index.source.slice(cursor, span.to);
   }
   if (!math.length && !placeholders.size) {
     await MarkdownRenderer.render(app, markdown, el, path, component);
@@ -113,24 +127,33 @@ function restoreLabels(root: HTMLElement, placeholders: Map<string, Placeholder>
   for (const text of nodes) {
     if (!text.data.includes('REFLOSOURCE')) continue;
     const matches: Array<Placeholder & { from: number }> = [];
-    for (const placeholder of placeholders.values()) {
-      let at = text.data.indexOf(placeholder.value);
-      while (at >= 0) {
-        matches.push({ ...placeholder, from: at });
-        at = text.data.indexOf(placeholder.value, at + placeholder.value.length);
-      }
+    // A chapter can contain hundreds of links. Scan each text node once and
+    // check exact tokens from this render, rather than testing every token.
+    for (const token of text.data.matchAll(/REFLOSOURCE\d+Q[a-z0-9]*TOKEN\d+END/g)) {
+      const placeholder = placeholders.get(token[0]);
+      if (placeholder) matches.push({ ...placeholder, from: token.index });
     }
     if (!matches.length) continue;
-    matches.sort((a, b) => a.from - b.from);
     const fragment = createDetachedFragment(doc);
     let cursor = 0;
-    const literal = text.parentElement?.closest('code, pre, script, style, mjx-container');
+    const literal = text.parentElement?.closest('code, pre, script, style, mjx-container, a, button, .internal-embed');
     for (const match of matches) {
       fragment.append(doc.createTextNode(text.data.slice(cursor, match.from)));
       if (literal) fragment.append(doc.createTextNode(match.raw));
       else {
-        const label = createDetachedEl(doc, 'span');
+        const label = createDetachedEl(doc, match.button ? 'button' : 'span');
         label.textContent = match.label;
+        if (match.ref) {
+          links.set(label, match.ref);
+          label.addClass('reflo-preview-link');
+          if (match.button) {
+            label.setAttribute('type', 'button');
+            label.addClass('reflo-reference', `reflo-${match.ref.kind}`);
+          } else {
+            label.tabIndex = 0;
+            label.setAttribute('role', 'link');
+          }
+        }
         bindPreviewSource(label, match.raw, 'reference');
         fragment.append(label);
       }
@@ -220,18 +243,21 @@ function sourceTokens(index: DocumentIndex): Tokens {
     math.push({ ...range, raw, display, math: raw.slice(delimiter.length, -delimiter.length) });
   }
   math.sort((a, b) => a.from - b.from || a.to - b.to);
-  const tokens = { math, references: index.references.filter(ref => !protectedAt(ref.from)) };
+  const validHeadings = new Set(protectedRanges.filter(span => span.wikilink).map(span => span.from));
+  const tokens = { math, references: index.references.filter(ref => !protectedAt(ref.from)),
+    headings: index.headingLinks.filter(ref => validHeadings.has(ref.from)) };
   tokenCache.set(index, tokens);
   return tokens;
 }
 
 /** Keep tokens in link destinations, image descriptions, wikilinks and HTML
  * attributes literal. Replacing even a temporary token there would change URLs. */
-function destinations(source: string, excluded: Span[]): Array<Span & { referenceOnly?: boolean }> {
-  const result: Array<Span & { referenceOnly?: boolean }> = [];
+interface Destination extends Span { referenceOnly?: boolean; wikilink?: boolean }
+function destinations(source: string, excluded: Span[]): Destination[] {
+  const result: Destination[] = [];
   for (const match of source.matchAll(/!?\[\[[^\r\n]*?\]\]|<(?:\/?[A-Za-z][\w:-]*(?=[\s/>])|[A-Za-z][\w+.-]*:)(?:[^<>"']|"[^"]*"|'[^']*')*>|\b(?:https?|mailto):[^\s<>)\]]+|^ {0,3}\[[^\]\r\n]+\]:[^\r\n]*/gm)) {
     if (inRanges(excluded, match.index)) continue;
-    result.push({ from: match.index, to: match.index + match[0].length });
+    result.push({ from: match.index, to: match.index + match[0].length, wikilink: match[0].startsWith('[[') });
   }
   const escaped = (at: number) => {
     let backslashes = 0;

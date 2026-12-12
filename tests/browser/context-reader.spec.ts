@@ -240,7 +240,7 @@ test('default expanded context grabs blank padding while ordinary paragraph drag
 
 test.describe('touch context reading', () => {
   test.use({ viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true });
-  test('a remote context has one finger-scroll viewport, survives minimize/restore and returns the target on collapse', async ({ page }) => {
+  test('a remote context has one finger-scroll viewport, survives a size change and returns the target on collapse', async ({ page }) => {
     await ready(page, true); await seed(page, true);
     const original = await state(page);
     const { card, reader, beforeHeight } = await open(page, true);
@@ -252,24 +252,15 @@ test.describe('touch context reading', () => {
     await expect(reader).not.toHaveAttribute('aria-busy', 'true');
     expect(await state(page)).toEqual(original);
     // Wait for native touch inertia and pending page layout to settle before
-    // fixing the position. Minimize/restore must retain that exact position.
+    // fixing the position. Resizing must retain that exact position.
     await settledScroll(reader);
     await reader.evaluate(el => { el.scrollTop += 360; });
     const scroll = await settledScroll(reader);
-    const minimize = card.getByRole('button', { name: '收起预览', exact: true });
-    await minimize.evaluate(button => {
-      const viewport = button.closest('.reflo-preview')!.querySelector('.reflo-preview-context')!;
-      button.addEventListener('pointerdown', () => {
-        button.setAttribute('data-test-scroll-at-minimize', String(viewport.scrollTop));
-      }, { capture: true, once: true });
-    });
-    await minimize.tap();
-    const scrollAtMinimize = Number(await card.locator('[data-test-scroll-at-minimize]').getAttribute('data-test-scroll-at-minimize'));
-    expect(scrollAtMinimize).toBe(scroll);
-    await expect(card).toBeHidden();
-    await page.locator('.reflo-mobile-preview-tab').tap();
+    await card.getByRole('button', { name: '放大预览', exact: true }).tap();
+    await expect(reader).toBeVisible();
+    await card.getByRole('button', { name: '还原大小', exact: true }).tap();
     await expect(card).toBeVisible();
-    await expect.poll(() => reader.evaluate(el => el.scrollTop)).toBe(scrollAtMinimize);
+    expect(await settledScroll(reader)).toBe(scroll);
     await card.getByRole('button', { name: '收起上下文', exact: true }).tap();
     await expect(reader).toBeHidden();
     await expect(card.locator(':scope > .reflo-preview-body mjx-container')).toHaveCount(1);

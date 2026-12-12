@@ -1,18 +1,21 @@
-import { type MarkdownView, Component, finishRenderMath, loadMathJax, renderMath, setIcon } from 'obsidian';
+import { type MarkdownView, Component, finishRenderMath, loadMathJax, Notice, renderMath, setIcon } from 'obsidian';
 import type { EditorView } from '@codemirror/view';
 import { MapMode, type ChangeDesc } from '@codemirror/state';
 import { displayName, type DocumentIndex, type Target } from '../core/model';
 import type { NavigationTarget, PreviewReference } from '../core/headings';
-import { ContextReader, isPanSurface } from './context-reader';
+import { ContextReader, isPanSurface, type ReaderPosition } from './context-reader';
+import { t } from '../i18n';
 import { previewCopyText } from './preview-copy';
-import { bindPreviewSource, previewSource, renderPreviewMarkdown } from './preview-source';
+import { bindPreviewSource, previewLink, previewSource, renderPreviewMarkdown } from './preview-source';
 import { focusMath } from '../core/math-preview';
 import { numberedReferencePath } from '../folder-references';
 import type ReferenceBuoysPlugin from '../main';
 import { bindTouchButton, clamp, iconButton } from './dom';
 import { attachFormulaReferenceCopy } from './formula-reference-copy';
 import { FormulaMentions } from './formula-mentions';
-import { createDetachedEl, isDOMElement, isDOMNode } from './document-dom';
+import type { FormulaMention, FormulaMentionScope } from '../core/formula-mentions';
+import { createDetachedEl, isDOMElement } from './document-dom';
+import { MobilePreviewLayout } from './mobile-preview-layout';
 
 export interface ReferenceOrigin { path: string; from: number; to: number; cm?: EditorView; view?: MarkdownView }
 class PreviewRenderComponent extends Component {
@@ -24,7 +27,26 @@ class PreviewRenderComponent extends Component {
     return super.addChild(child);
   }
 }
-interface Preview {
+interface Location {
+  path: string;
+  sourcePath: string;
+  key: string;
+  noteName?: string;
+  heading: boolean;
+  headingFrom?: number;
+  targetFrom: number;
+  hit?: FormulaMention;
+  contextOpen: boolean;
+}
+interface Bookmark extends Location {
+  title: string;
+  chosen?: boolean;
+  left?: number;
+  top?: number;
+  reader?: ReaderPosition;
+  mentions?: { scope: FormulaMentionScope; top: number };
+}
+interface Preview extends Location {
   el: HTMLElement;
   sourceElement: HTMLElement;
   body: HTMLElement;
@@ -40,13 +62,14 @@ interface Preview {
   pendingComponent?: PreviewRenderComponent;
   deferredRefresh?: boolean;
   abort: AbortController;
-  path: string;
-  key: string;
-  noteName?: string;
+  past: Bookmark[];
+  future: Bookmark[];
+  back: HTMLButtonElement;
+  forward: HTMLButtonElement;
+  updateContextButton: () => void;
+  restoring?: Bookmark;
   origin: ReferenceOrigin;
-  targetFrom: number;
   pinned: boolean;
-  contextOpen: boolean;
   revision: number;
   request: number;
   contentSignature: string;
@@ -55,15 +78,9 @@ interface Preview {
   pinButton: HTMLButtonElement;
   jumpButton: HTMLButtonElement;
   target?: NavigationTarget;
-  heading: boolean;
-  headingFrom?: number;
   mobile: boolean;
   pen: boolean;
-  mobilePosition?: { left: number; top: number };
-  expanded: boolean;
-  collapsed: boolean;
-  active: boolean;
-  restoreButton?: HTMLButtonElement;
+  layout?: MobilePreviewLayout;
 }
 
 export class PreviewManager {
@@ -121,27 +138,39 @@ export class PreviewManager {
     for (const card of [...this.cards]) if (card.mobile) this.close(card);
   }
 
-  hideForNavigation(): void {
-    if (this.transient?.mobile) this.minimize(this.transient);
-    else this.closeTransient();
+  usesPath(path: string): boolean {
+    for (const c of this.cards) if (c.path === path || c.sourcePath === path || c.origin.path === path || c.hit?.targetPath === path) return true;
+    return false;
   }
 
-  async open(element: HTMLElement, ref: PreviewReference, origin: ReferenceOrigin, focusPreview = false): Promise<void> {
+  async showMentions(element: HTMLElement, target: Target, path: string, origin: ReferenceOrigin): Promise<void> {
+    await this.open(element, target, origin, false, { target, path });
+  }
+
+  async open(element: HTMLElement, ref: PreviewReference, origin: ReferenceOrigin, focusPreview = false,
+    reverse?: { target: Target; path: string }): Promise<void> {
     const generation = ++this.openGeneration;
-    const path = this.targetPath(ref, origin);
-    // Resolve before creating a card so a delayed lookup cannot leave a stray
-    // mobile restore tab after the reader has switched notes.
-    if (ref.kind === 'heading') {
-      const index = await this.host.getIndex(path);
-      if (ref.headingFrom !== undefined && !this.host.navigationTargets(index, ref.key, ref.headingFrom).length) return;
+    const path = reverse?.path ?? this.targetPath(ref, origin);
+    const sourcePath = reverse?.path ?? origin.path;
+    // A delayed lookup must not open a card after the reader moves on.
+    try {
+      if (ref.kind === 'heading') {
+        const index = await this.host.getIndex(path);
+        if (ref.headingFrom !== undefined && !this.host.navigationTargets(index, ref.key, ref.headingFrom).length) return;
+      }
+      else await this.host.referenceTargets(sourcePath, ref.key, ref.noteName);
+    } catch {
+      if (!this.disposed && generation === this.openGeneration && element.isConnected) {
+        new Notice(t('暂时无法读取目标笔记，请重试。', 'Could not read the target note. Please try again.'));
+      }
+      return;
     }
-    else await this.host.referenceTargets(origin.path, ref.key, ref.noteName);
     if (this.disposed || generation !== this.openGeneration || !element.isConnected) return;
     const mobile = this.host.isMobile;
     const pen = mobile && this.host.settings.penReadingMode;
-    if (mobile && this.transient?.key === ref.key && this.sameSource(this.transient, ref, origin)) {
+    if (!reverse && mobile && this.transient?.key === ref.key && this.sameSource(this.transient, ref, origin)) {
       this.transient.origin = { ...origin };
-      this.restore(this.transient);
+      this.transient.sourceElement = element;
       await this.render(this.transient);
       return;
     }
@@ -149,52 +178,61 @@ export class PreviewManager {
     this.closeTransient();
     const doc = element.ownerDocument;
     const el = doc.body.createDiv({ cls: `reflo-preview${mobile ? ' reflo-mobile-preview' : ''}${pen ? ' reflo-pen-preview' : ''}`, attr: { role: 'dialog' } });
-    el.setCssStyles({ width: `${this.host.settings.previewWidth}px` });
+    if (!mobile) el.setCssStyles({ width: `${this.host.settings.previewWidth}px` });
     el.setCssStyles({ zIndex: String(++this.z) });
     const abort = new AbortController();
     const signal = abort.signal;
     const header = el.createDiv({ cls: 'reflo-preview-header' });
+    let card: Preview;
+    const nav = header.createDiv({ cls: 'reflo-history' });
+    nav.hidden = true;
+    const back = iconButton(nav, 'chevron-left', t('后退', 'Back'), () => this.travel(card, false));
+    const forward = iconButton(nav, 'chevron-right', t('前进', 'Forward'), () => this.travel(card, true));
+    back.addClass('reflo-history-back'); forward.addClass('reflo-history-forward');
     const identity = header.createDiv({ cls: 'reflo-preview-identity' });
     const titles = identity.createDiv();
     const nameEl = titles.createEl('strong', { text: displayName(ref) });
     nameEl.id = `reflo-preview-title-${this.z}`;
     el.setAttribute('aria-labelledby', nameEl.id);
     const noteName = ref.kind === 'heading' ? undefined : ref.noteName;
-    const locationEl = titles.createDiv({ cls: 'reflo-preview-location', text: noteName ?? '本篇笔记' });
+    const locationEl = titles.createDiv({ cls: 'reflo-preview-location', text: noteName ?? t('本篇笔记', 'Current note') });
     const controls = header.createDiv({ cls: 'reflo-preview-controls' });
-    let card: Preview;
-    const pinButton = iconButton(controls, mobile ? 'chevron-down' : 'pin', mobile ? '收起预览' : '固定此预览，留在旁边对照', () => mobile ? this.minimize(card) : this.pin(card));
+    const pinButton = mobile
+      ? iconButton(controls, 'maximize-2', t('放大预览', 'Expand preview'), () => card.layout?.toggleExpanded())
+      : iconButton(controls, 'pin', t('固定此预览，留在旁边对照', 'Pin this preview for comparison'), () => this.pin(card));
     const jump = () => {
       if (card.target) {
-        if (mobile) this.minimize(card);
         const target = card.target.kind === 'heading' && card.target.exact && card.headingFrom !== undefined
           ? { ...card.target, from: card.headingFrom } : card.target;
-        void this.host.jump(target, this.host.originForPreview(card.origin), card.path);
-        if (!mobile && !card.pinned) this.close(card);
+        void this.host.jump(card.hit ? { kind: 'mention', mention: card.hit } : target, this.host.originForPreview(card.origin), card.path);
+        if (!card.pinned) this.close(card);
       }
     };
-    const jumpButton = iconButton(controls, 'arrow-up-right', '跳到原文并留下返回浮标', jump);
-    iconButton(controls, 'x', '关闭预览', () => this.close(card));
+    const jumpButton = iconButton(controls, 'arrow-up-right', t('跳到原文并留下返回浮标', 'Jump to source and leave a return buoy'), jump);
+    const closeButton = iconButton(controls, 'x', t('关闭预览', 'Close preview'), () => {
+      if (this.transient === card) this.closeTransient();
+      else this.close(card);
+    });
+    if (mobile) closeButton.addClass('reflo-mobile-close');
     const body = el.createDiv({ cls: 'reflo-preview-body markdown-rendered' });
     const context = el.createDiv({ cls: 'reflo-preview-context markdown-rendered' });
     context.hidden = true;
     context.setAttribute('role', 'region');
-    context.setAttribute('aria-label', '原文上下文');
+    context.setAttribute('aria-label', t('原文上下文', 'Source context'));
     const footer = el.createDiv({ cls: 'reflo-preview-footer' });
-    const mentionsButton = ref.kind === 'equation'
-      ? footer.createEl('button', { text: '引用处', cls: 'reflo-text-button reflo-mentions-toggle',
-        attr: { type: 'button', 'aria-expanded': 'false' } }) : undefined;
-    if (mentionsButton) mentionsButton.hidden = true;
-    const contextButton = footer.createEl('button', { text: this.host.settings.showContext ? '收起上下文' : '展开上下文', cls: 'reflo-text-button reflo-context-toggle' });
+    const mentionsButton = footer.createEl('button', { text: t('引用处', 'Citations'), cls: 'reflo-text-button reflo-mentions-toggle',
+      attr: { type: 'button', 'aria-expanded': 'false' } });
+    mentionsButton.hidden = true;
+    const contextButton = footer.createEl('button', { text: this.host.settings.showContext ? t('收起上下文', 'Collapse context') : t('展开上下文', 'Expand context'), cls: 'reflo-text-button reflo-context-toggle' });
     const updateContextButton = () => {
       const open = card?.contextOpen ?? this.host.settings.showContext;
-      contextButton.textContent = mobile ? (open ? '收起上下文' : '上下文') : (open ? '收起上下文' : '展开上下文');
-      contextButton.setAttribute('aria-label', open ? '收起上下文' : '展开上下文');
+      contextButton.textContent = mobile ? (open ? t('收起上下文', 'Collapse context') : t('上下文', 'Context')) : (open ? t('收起上下文', 'Collapse context') : t('展开上下文', 'Expand context'));
+      contextButton.setAttribute('aria-label', open ? t('收起上下文', 'Collapse context') : t('展开上下文', 'Expand context'));
       contextButton.setAttribute('aria-expanded', String(open));
     };
     if (mobile) {
       jumpButton.className = 'reflo-mobile-jump';
-      jumpButton.textContent = '跳转';
+      jumpButton.textContent = t('跳转', 'Jump');
       footer.appendChild(jumpButton);
       el.querySelectorAll('[title]').forEach(button => button.removeAttribute('title'));
     }
@@ -202,11 +240,14 @@ export class PreviewManager {
     const component = new Component(); component.load();
     card = { el, sourceElement: element, body, context, contextButton, mentionsButton, component, abort, path, noteName, heading: ref.kind === 'heading', key: ref.key, origin: { ...origin },
       headingFrom: ref.kind === 'heading' ? ref.headingFrom : undefined,
-      targetFrom: -1, pinned: false, bodyReady: false,
+      targetFrom: reverse?.target.from ?? -1, pinned: false, bodyReady: false,
+      sourcePath, past: [], future: [], back, forward, updateContextButton,
       contextOpen: this.host.settings.showContext, revision: 0, request: 0, contentSignature: '', nameEl, locationEl, pinButton, jumpButton,
-      mobile, pen, expanded: false, collapsed: false, active: true };
+      mobile, pen };
+    if (reverse) card.el.dataset.chosen = 'true';
     updateContextButton();
     this.cards.add(card); this.transient = card;
+    this.enableHistory(card);
     doc.addEventListener('selectionchange', () => this.resumeRefresh(card), { signal });
     attachFormulaReferenceCopy(el, { app: this.host.app, sourcePath: () => card.path, destinationPath: () => {
       const active = this.host.app.workspace.getActiveFile();
@@ -227,8 +268,7 @@ export class PreviewManager {
     el.addEventListener('keydown', event => {
       if (event.key === 'Escape') {
         event.stopPropagation();
-        if (card.pen && card.pinned) this.close(card);
-        else if (mobile) this.minimize(card);
+        if (mobile) this.close(card);
         else if (this.transient && this.transient !== card) this.closeTransient();
         else { this.close(card); element.focus(); }
       }
@@ -243,10 +283,112 @@ export class PreviewManager {
       ? element.closest('.reflo-outline-pane')?.getBoundingClientRect() : undefined;
     this.position(card, anchor, outlinePane);
     await this.render(card);
+    if (reverse && this.cards.has(card)) await this.openMentions(card);
     if (this.cards.has(card) && !card.pinned) {
       this.position(card, anchor, outlinePane);
       if (focusPreview) card.el.focus({ preventScroll: true });
     }
+  }
+
+  private enableHistory(card: Preview): void {
+    const { el } = card;
+    const signal = card.abort.signal;
+    const activate = (event: MouseEvent | KeyboardEvent) => {
+      if (!isDOMElement(event.target) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const label = event.target.closest('.reflo-preview-link');
+      const ref = label && previewLink(label);
+      if (!ref || !card.bodyReady || card.mentions || this.hasSelection(card)) return;
+      event.preventDefault(); event.stopPropagation();
+      // The note being read resolves its own local references. The editor
+      // origin remains unchanged until an explicit jump to the source.
+      const path = this.targetPath(ref, { path: card.path });
+      if (path === card.path && ref.key === card.key && !card.hit) return;
+      this.visit(card, { path, sourcePath: card.path, key: ref.key, heading: ref.kind === 'heading',
+        noteName: ref.kind === 'heading' ? undefined : ref.noteName, title: displayName(ref),
+        targetFrom: -1, contextOpen: this.host.settings.showContext });
+    };
+    el.addEventListener('click', event => {
+      if (!event.button && event.detail <= 1) activate(event);
+    }, { signal });
+    el.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') activate(event);
+    }, { signal });
+  }
+
+  private snapshot(card: Preview): Bookmark {
+    if (card.restoring) return card.restoring;
+    return {
+      path: card.path, sourcePath: card.sourcePath, key: card.key, noteName: card.noteName,
+      heading: card.heading, headingFrom: card.headingFrom, targetFrom: card.targetFrom,
+      chosen: card.el.dataset.chosen === 'true', title: card.nameEl.textContent ?? '',
+      hit: card.hit, contextOpen: card.contextOpen, top: card.body.scrollTop, left: card.body.scrollLeft,
+      reader: card.reader?.bookmark(), mentions: card.mentions
+        ? { scope: card.mentions.currentScope, top: card.mentions.scrollTop } : undefined
+    };
+  }
+
+  private travel(card: Preview, forward: boolean): void {
+    const step = (forward ? card.future : card.past).pop();
+    if (!step) return;
+    (forward ? card.past : card.future).push(this.snapshot(card));
+    this.displayStep(card, step);
+  }
+
+  private visit(card: Preview, step: Bookmark): void {
+    card.past.push(this.snapshot(card));
+    card.future.length = 0;
+    this.displayStep(card, step);
+  }
+
+  private displayStep(card: Preview, step: Bookmark): void {
+    // The clicked line may vanish as a shorter destination replaces it. Keep
+    // focus in the dialog so a pointerleave cannot dismiss this explicit visit.
+    if (!card.mobile && !card.pinned) card.el.focus({ preventScroll: true });
+    this.closeMentions(card);
+    card.reader?.destroy(); card.reader = undefined; card.readerPath = undefined;
+    card.pendingComponent?.unload(); card.pendingComponent = undefined;
+    card.component.unload();
+    card.bodyReady = false; card.target = undefined; card.contextIndex = undefined;
+    card.contentSignature = ''; card.deferredRefresh = false; card.revision++;
+    card.jumpButton.disabled = true;
+    card.contextButton.hidden = true;
+    if (card.mentionsButton) card.mentionsButton.hidden = true;
+    const nextBody = createDetachedEl(card.el.ownerDocument, 'div', { cls: card.body.className });
+    card.body.replaceWith(nextBody); card.body = nextBody;
+    card.context.hidden = true;
+    card.path = step.path; card.sourcePath = step.sourcePath; card.key = step.key;
+    card.heading = step.heading; card.noteName = step.noteName; card.headingFrom = step.headingFrom;
+    card.targetFrom = step.targetFrom; card.hit = step.hit;
+    card.contextOpen = step.contextOpen; card.updateContextButton();
+    card.nameEl.textContent = step.title; card.locationEl.textContent = step.path.replace(/\.md$/i, '');
+    if (step.chosen) card.el.dataset.chosen = 'true';
+    else delete card.el.dataset.chosen;
+    card.back.parentElement!.hidden = false;
+    card.back.disabled = !card.past.length; card.forward.disabled = !card.future.length;
+    card.restoring = step;
+    this.cancelClose();
+    void this.render(card);
+  }
+
+  private async previewMention(card: Preview, hit: FormulaMention): Promise<boolean> {
+    const mentions = card.mentions;
+    const index = await this.host.getIndex(hit.path);
+    if (!mentions || card.mentions !== mentions || !index || !this.mentionLine(index, hit)) return false;
+    this.visit(card, { path: hit.path, sourcePath: hit.path, hit: { ...hit }, heading: false,
+      title: t('引用原句', 'Citing passage'), key: hit.key, targetFrom: -1, contextOpen: true });
+    return true;
+  }
+
+  private mentionLine(index: DocumentIndex, hit: FormulaMention): Target | undefined {
+    const { source } = index;
+    const ref = index.references.find(r => r.from === hit.from && r.to === hit.to && !r.definition && r.key === hit.key);
+    if (!ref || source.slice(ref.from, ref.to) !== hit.raw || numberedReferencePath(hit.path, ref.noteName) !== hit.targetPath) return;
+    const from = source.lastIndexOf('\n', hit.from - 1) + 1;
+    const end = source.indexOf('\n', hit.to);
+    const to = end < 0 ? source.length : end;
+    return { kind: 'addon', label: hit.label, from, to, focus: ref, key: hit.key,
+      markdown: source.slice(from, to), line: source.slice(0, from).split('\n').length - 1,
+      caption: '', heading: index.headings.findLast(h => h.from <= from)?.label ?? '' };
   }
 
   private enableTextSelection(card: Preview): void {
@@ -325,7 +467,7 @@ export class PreviewManager {
   }
 
   private position(card: Preview, anchor: DOMRect, outlinePane?: DOMRect): void {
-    if (card.mobile) { this.positionMobile(card); return; }
+    if (card.layout) { card.layout.position(); return; }
     const win = card.el.ownerDocument.defaultView!;
     const rect = card.el.getBoundingClientRect();
     const width = Math.min(rect.width, win.innerWidth - 24);
@@ -360,82 +502,14 @@ export class PreviewManager {
     card.el.setCssStyles({ top: `${clamp(top, 12, win.innerHeight - Math.min(rect.height, 180) - 12)}px` });
   }
 
-  private minimize(card: Preview): void {
-    // Pinned pen cards have an independent close button, never a hidden restore tab.
-    if (!card.mobile || card.pinned || !this.cards.has(card)) return;
-    this.openGeneration++;
-    this.cancelOpen(); this.cancelClose();
-    card.collapsed = true;
-    card.el.hidden = true;
-    if (card.restoreButton) card.restoreButton.hidden = !card.active;
-  }
-
-  private restore(card: Preview): void {
-    card.collapsed = false;
-    card.active = true;
-    card.el.hidden = false;
-    if (card.restoreButton) card.restoreButton.hidden = true;
-    this.positionMobile(card);
-  }
-
-  private positionMobile(card: Preview): void {
-    const win = card.el.ownerDocument.defaultView!, viewport = win.visualViewport;
-    const width = viewport?.width ?? win.innerWidth, height = viewport?.height ?? win.innerHeight;
-    const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0;
-    const bottom = Math.max(0, win.innerHeight - top - height) + 60;
-    const cardWidth = card.pen
-      ? Math.min(width - 16, width >= 700 ? Math.min(560, Math.max(320, width * .45)) : 460)
-      : width - 16;
-    card.el.setCssStyles({ width: `${Math.max(0, cardWidth)}px` });
-    card.el.setCssStyles({ maxWidth: `${Math.max(0, width - 16)}px` });
-    card.el.setCssStyles({ maxHeight: `${Math.max(80, Math.min(height * (card.expanded ? .9 : .62), height - 100))}px` });
-    card.el.classList.toggle('is-expanded', card.expanded);
-    for (const element of [card.el, card.restoreButton]) if (element) {
-      element.setCssProps({ '--reflo-mobile-bottom': `${bottom}px` });
-    }
-    if (card.restoreButton) card.restoreButton.setCssStyles({ left: `${left + 10}px` });
-    card.el.classList.toggle('is-positioned', Boolean(card.mobilePosition));
-    if (card.mobilePosition) {
-      const rect = card.el.getBoundingClientRect();
-      const position = card.mobilePosition;
-      position.left = clamp(position.left, left + 8, Math.max(left + 8, left + width - rect.width - 8));
-      position.top = clamp(position.top, top + 8, Math.max(top + 8, top + height - rect.height - 68));
-      card.el.setCssStyles({ left: `${position.left}px` });
-      card.el.setCssStyles({ top: `${position.top}px` });
-    } else {
-      card.el.setCssStyles({ left: `${left + (width - cardWidth) / 2}px` });
-      card.el.style.removeProperty('top');
-    }
-  }
-
   private enableMobile(card: Preview, header: HTMLElement): void {
-    const doc = card.el.ownerDocument, win = doc.defaultView!, signal = card.abort.signal;
-    card.el.querySelectorAll<HTMLButtonElement>('.reflo-preview-controls button, .reflo-preview-footer button')
+    const win = card.el.ownerDocument.defaultView!, signal = card.abort.signal;
+    card.el.querySelectorAll<HTMLButtonElement>('.reflo-history button, .reflo-preview-controls button, .reflo-preview-footer button')
       .forEach(button => bindTouchButton(button, signal));
-    card.restoreButton = doc.body.createEl('button', {
-      cls: 'reflo-mobile-preview-tab', text: `${card.nameEl.textContent} ▴`,
-      attr: { type: 'button', 'aria-label': `恢复预览：${card.nameEl.textContent}`, 'aria-haspopup': 'dialog' }
-    });
-    card.restoreButton.hidden = true;
-    card.restoreButton.addEventListener('click', () => this.restore(card), { signal });
-    bindTouchButton(card.restoreButton, signal);
-    doc.addEventListener('pointerdown', event => {
-      if (!card.active || card.collapsed || card.pinned || !isDOMNode(event.target)) return;
-      if (card.el.contains(event.target) || card.restoreButton?.contains(event.target)) return;
-      if (event.target.instanceOf(Element) && event.target.closest('.reflo-reference, .reflo-preview, .reflo-mobile-preview-tab')) return;
-      this.minimize(card);
-    }, { capture: true, signal });
-    const resize = () => this.positionMobile(card);
-    win.addEventListener('resize', resize, { signal });
-    win.visualViewport?.addEventListener('resize', resize, { signal });
-    win.visualViewport?.addEventListener('scroll', resize, { signal });
+    const layout = new MobilePreviewLayout(card.el, card.pinButton, card.pen, signal);
+    card.layout = layout;
     if (card.pen) {
       this.enablePenDrag(card, header);
-      // Formula expansion and asynchronous image loading can change a dragged
-      // card's height. Keep all its controls within the visible viewport.
-      const observer = new win.ResizeObserver(() => { if (card.pinned && !card.collapsed) this.positionMobile(card); });
-      observer.observe(card.el);
-      signal.addEventListener('abort', () => observer.disconnect(), { once: true });
       return;
     }
     let gesture: { id: number; x: number; y: number } | undefined;
@@ -452,10 +526,9 @@ export class PreviewManager {
       if (header.hasPointerCapture(event.pointerId)) header.releasePointerCapture(event.pointerId);
       // Let the touch sequence finish before moving its captured header.
       win.requestAnimationFrame(() => {
-        if (!this.cards.has(card) || card.collapsed) return;
-        if (dy < 0) { card.expanded = true; this.positionMobile(card); }
-        else if (card.expanded) { card.expanded = false; this.positionMobile(card); }
-        else this.minimize(card);
+        if (!this.cards.has(card)) return;
+        if (dy < 0 || layout.expanded) layout.setExpanded(dy < 0);
+        else this.closeTransient();
       });
     }, { signal });
     header.addEventListener('pointercancel', () => { gesture = undefined; }, { signal });
@@ -489,14 +562,11 @@ export class PreviewManager {
       if (!card.pinned) {
         card.pinned = true;
         card.el.classList.add('is-pinned');
-        card.pinButton.remove();
-        card.restoreButton?.remove(); card.restoreButton = undefined;
         if (this.transient === card) this.transient = undefined;
         this.cancelOpen(); this.cancelClose();
       }
       card.el.classList.add('is-dragging');
-      card.mobilePosition = { left: gesture.left + dx, top: gesture.top + dy };
-      this.positionMobile(card);
+      card.layout?.moveTo(gesture.left + dx, gesture.top + dy);
     };
     header.addEventListener('pointermove', move, { signal });
     header.addEventListener('pointerup', event => {
@@ -511,7 +581,7 @@ export class PreviewManager {
     card.pinned = !card.pinned;
     card.el.toggleClass('is-pinned', card.pinned);
     card.pinButton.setAttribute('aria-pressed', String(card.pinned));
-    card.pinButton.setAttribute('aria-label', card.pinned ? '取消固定' : '固定此预览，留在旁边对照');
+    card.pinButton.setAttribute('aria-label', card.pinned ? t('取消固定', 'Unpin') : t('固定此预览，留在旁边对照', 'Pin this preview for comparison'));
     setIcon(card.pinButton, card.pinned ? 'pin-off' : 'pin');
     if (card.pinned) {
       if (this.transient === card) this.transient = undefined;
@@ -545,16 +615,27 @@ export class PreviewManager {
 
   private async render(card: Preview): Promise<void> {
     const request = ++card.request;
-    let index = card.heading ? await this.host.getIndex(card.path) : undefined;
-    const candidates: Array<{ path: string; target: NavigationTarget }> = card.heading
-      ? this.host.navigationTargets(index, card.key, card.headingFrom).map(target => ({ path: card.path, target }))
-      : await this.host.referenceTargets(card.origin.path, card.key, card.noteName);
+    await this.renderFrame(card, request);
+    if (request !== card.request || !this.cards.has(card) || !card.restoring) return;
+    const step = card.restoring;
+    card.restoring = undefined;
+    if (!card.contextOpen) {
+      card.body.scrollTop = step.top ?? 0; card.body.scrollLeft = step.left ?? 0;
+    }
+    if (step.mentions && card.target) await this.openMentions(card, step.mentions);
+  }
+
+  private async renderFrame(card: Preview, request: number): Promise<void> {
+    let index: DocumentIndex | undefined, unavailable = false;
+    try { index = await this.host.getIndex(card.path); }
+    catch { unavailable = true; }
     if (!this.cards.has(card) || request !== card.request) return;
+    const mention = card.hit && index && this.mentionLine(index, card.hit);
+    const targets = card.hit ? (mention ? [mention] : []) : this.host.navigationTargets(index, card.key, card.headingFrom);
+    const candidates = targets.map(target => ({ path: card.path, target }));
     const chosen = candidates.length === 1 ? candidates[0]
       : card.el.dataset.chosen === 'true' ? candidates.find(c => c.path === card.path && c.target.from === card.targetFrom) : undefined;
-    if (chosen && !card.heading) index = await this.host.getIndex(chosen.path);
-    if (!this.cards.has(card) || request !== card.request) return;
-    if (card.mentionsButton) card.mentionsButton.hidden = chosen?.target.kind !== 'equation';
+    if (card.mentionsButton) card.mentionsButton.hidden = !chosen || !!card.hit || card.heading;
     if (card.mentions && (!chosen || chosen.path !== card.path || chosen.target.from !== card.targetFrom)) this.closeMentions(card);
     if (chosen) card.mentions?.updateTargetFrom(chosen.target.from);
     const contextIndex = chosen && card.contextOpen ? index : undefined;
@@ -564,7 +645,7 @@ export class PreviewManager {
       ? contextIndex.source.slice(target.focus.from, target.focus.to) : target.markdown;
     // Source positions change while typing above a target; its visible content
     // does not. Only the ambiguous chooser needs positions in its signature.
-    const signature = JSON.stringify([chosen?.path ?? card.path,
+    const signature = JSON.stringify([chosen?.path ?? card.path, unavailable,
       (chosen ? [chosen] : candidates).map(({ path, target: t }) => [path, chosen ? null : t.from, markdown(t), t.caption, t.heading]),
       Boolean(contextIndex && chosen?.target.math)]);
     if (signature === card.contentSignature) {
@@ -610,25 +691,31 @@ export class PreviewManager {
       card.context.empty(); card.context.hidden = true;
     }
     card.contextButton.hidden = !chosen;
-    if (card.heading && !card.mobile) card.contextButton.parentElement!.hidden = !chosen;
+    if (card.mobile) card.el.classList.toggle('is-formula', chosen?.target.math !== undefined);
+    if (!card.mobile) card.contextButton.parentElement!.hidden = !chosen;
     card.target = undefined;
     card.jumpButton.disabled = true;
     if (!candidates.length) {
-      card.locationEl.textContent = card.heading ? card.path.replace(/\.md$/, '') : card.noteName ?? '本篇笔记';
+      card.locationEl.textContent = card.heading || card.hit ? card.path.replace(/\.md$/, '') : card.noteName ?? t('本篇笔记', 'This note');
+      if (unavailable) {
+        body.createEl('p', { text: t('暂时无法读取目标笔记，请重试。', 'Could not read the target note. Please try again.'), cls: 'reflo-muted' });
+        card.contentSignature = signature; card.pendingComponent = undefined;
+        return;
+      }
       body.createDiv({ cls: 'reflo-empty-icon', text: '∅' });
-      body.createEl('strong', { text: card.heading ? '未找到这个章节' : '未找到这个编号' });
-      const hint = card.noteName ? `请检查同文件夹内的笔记「${card.noteName}」及其中的编号。` : '请检查当前笔记中的编号和目标标记。';
-      body.createEl('p', { text: card.heading ? '检查笔记路径和章节标题是否正确，或目标是否已被删除。' : hint, cls: 'reflo-muted' });
+      body.createEl('strong', { text: card.hit ? t('引用位置已变化', 'The citation moved') : card.heading ? t('未找到这个章节', 'Section not found') : t('未找到这个编号', 'Number not found') });
+      const hint = card.noteName ? t(`请检查同文件夹内的笔记「${card.noteName}」及其中的编号。`, `Check the number in “${card.noteName}” in the same folder.`) : t('请检查当前笔记中的编号和目标标记。', 'Check the label and target marker in this note.');
+      body.createEl('p', { text: card.hit ? t('请返回引用处并刷新。', 'Go back and refresh the citations.') : card.heading ? t('检查笔记路径和章节标题是否正确，或目标是否已被删除。', 'Check the note path and heading. The section may have been deleted.') : hint, cls: 'reflo-muted' });
       card.contentSignature = signature; card.pendingComponent = undefined;
       return;
     }
     if (!chosen) {
-      card.locationEl.textContent = `${candidates.length} 个同名编号`;
-      body.createEl('p', { text: '找到多个同号目标，请选择本次要查看的位置。', cls: 'reflo-muted' });
+      card.locationEl.textContent = t(`${candidates.length} 个同名编号`, `${candidates.length} matching targets`);
+      body.createEl('p', { text: t('找到多个同号目标，请选择本次要查看的位置。', 'Choose a target to preview.'), cls: 'reflo-muted' });
       for (const { path, target: option } of candidates) {
         const button = body.createEl('button', { cls: 'reflo-candidate' });
         const note = path === card.origin.path ? '' : `${path.replace(/\.md$/, '')} · `;
-        button.createEl('strong', { text: `${note}${option.heading} · 第 ${option.line + 1} 行` });
+        button.createEl('strong', { text: `${note}${option.heading} · ${t(`第 ${option.line + 1} 行`, `Line ${option.line + 1}`)}` });
         button.createSpan({ text: (option.caption || option.math || option.markdown).replace(/\s+/g, ' ').slice(0, 100) });
         button.addEventListener('click', () => {
           card.path = path; card.targetFrom = option.from; card.el.dataset.chosen = 'true'; card.contentSignature = ''; void this.render(card);
@@ -640,13 +727,13 @@ export class PreviewManager {
     const target = chosen.target;
     card.path = chosen.path; card.target = target; card.targetFrom = target.from;
     card.jumpButton.disabled = false;
-    card.nameEl.textContent = displayName(target);
+    card.nameEl.textContent = card.hit ? t('引用原句', 'Citing passage') : displayName(target);
     const location = `${card.path !== card.origin.path ? card.path.split('/').at(-1)!.replace(/\.md$/, '') + ' · ' : ''}${target.heading}`;
-    card.locationEl.textContent = card.heading ? card.path.replace(/\.md$/, '') : `${location}${(target.tagCount ?? 0) > 1 ? ' · 完整公式组' : ''}`;
+    card.locationEl.textContent = card.heading ? card.path.replace(/\.md$/, '') : `${location}${(target.tagCount ?? 0) > 1 ? t(' · 完整公式组', ' · Full group') : ''}`;
     try {
       if (target.math !== undefined) {
         const focused = contextIndex ? undefined : focusMath(target.math, target.label);
-        if (focused) card.locationEl.textContent = `${location} · 公式节选`;
+        if (focused) card.locationEl.textContent = location + t(' · 公式节选', ' · Excerpt');
         await loadMathJax();
         if (!current()) { discard(); return; }
         const math = focused?.math ?? target.math;
@@ -664,7 +751,7 @@ export class PreviewManager {
         // predict. Always recover the original formula if its excerpt fails.
         if (math !== target.math && body.querySelector('mjx-merror, [data-mjx-error]')) {
           body.empty(); appendMath(target.math);
-          card.locationEl.textContent = `${location} · 完整公式组`;
+          card.locationEl.textContent = location + t(' · 完整公式组', ' · Full group');
           await finishRenderMath();
           if (!current()) { discard(); return; }
         }
@@ -673,9 +760,9 @@ export class PreviewManager {
       } else {
         const bodyMarkdown = markdown(target);
         await renderPreviewMarkdown(this.host.app, bodyMarkdown, body, card.path, component,
-          { index, span: { from: target.from, to: target.from + bodyMarkdown.length } });
+          { index, headingLinks: this.host.settings.headingLinks, span: { from: target.from, to: target.from + bodyMarkdown.length } });
         if (!current()) { discard(); return; }
-        const contentTarget = target.kind === 'heading' || target.kind === 'definition' || target.kind === 'theorem';
+        const contentTarget = !!card.hit || target.kind === 'heading' || target.kind === 'definition' || target.kind === 'theorem';
         if (!contentTarget || target.caption) {
           const caption = body.createDiv({ cls: 'reflo-object-caption' });
           if (!contentTarget) {
@@ -684,7 +771,7 @@ export class PreviewManager {
           }
           if (target.caption) {
             const description = caption.createDiv();
-            await renderPreviewMarkdown(this.host.app, target.caption, description, card.path, component);
+            await renderPreviewMarkdown(this.host.app, target.caption, description, card.path, component, { headingLinks: this.host.settings.headingLinks });
           }
         }
       }
@@ -692,7 +779,7 @@ export class PreviewManager {
       console.error('Reference Buoys: preview rendering failed', error);
       if (current()) {
         body.empty();
-        body.createEl('p', { text: '这个内容暂时无法渲染，仍可跳到原文查看。', cls: 'reflo-muted' });
+        body.createEl('p', { text: t('这个内容暂时无法渲染，仍可跳到原文查看。', 'Unable to render this content. You can still jump to the source.'), cls: 'reflo-muted' });
         body.createEl('pre', { text: target.math ?? markdown(target) });
       }
     }
@@ -721,15 +808,15 @@ export class PreviewManager {
     card.context.empty(); card.context.hidden = true;
     if (!index || !card.target) return;
     const anchor = card.target.kind === 'heading' ? card.target.focus : card.target;
-    const reader = new ContextReader(this.host.app, card.context, card.body, index, anchor, card.path);
+    const reader = new ContextReader(this.host.app, card.context, card.body, index, anchor, card.path, this.host.settings.headingLinks);
     card.reader = reader; card.readerPath = card.path;
-    try { await reader.open(); }
+    try { await reader.open(card.restoring?.reader); }
     catch (error) {
       if (card.reader !== reader) return;
       console.error('Reference Buoys: context rendering failed', error);
       reader.destroy(); card.reader = undefined;
       card.context.hidden = false;
-      card.context.createEl('p', { text: '上下文暂时无法渲染，请收起后重试。', cls: 'reflo-muted' });
+      card.context.createEl('p', { text: t('上下文暂时无法渲染，请收起后重试。', 'Could not render the context. Collapse and retry.'), cls: 'reflo-muted' });
     }
   }
 
@@ -740,7 +827,11 @@ export class PreviewManager {
     if (open) {
       const height = Math.max(rect.height, Math.min(560, Math.max(330, rect.height + 160)));
       card.el.setCssProps({ '--reflo-reading-height': `${height}px` });
-      if (!card.mobile) {
+      if (card.mobile) {
+        // Keep a long formula's width when the original text is added around it.
+        const fit = card.el.classList.contains('is-formula') && !card.layout?.expanded;
+        card.el.setCssProps({ '--reflo-context-width': `${fit ? rect.width : 0}px` });
+      } else {
         card.el.setCssStyles({ maxHeight: `${win.innerHeight - 24}px` });
         card.el.setCssStyles({ top: `${clamp(rect.top, 12, Math.max(12, win.innerHeight - height - 12))}px` });
       }
@@ -749,10 +840,10 @@ export class PreviewManager {
       card.el.setCssStyles({ maxHeight: `${Math.max(120, win.innerHeight - rect.top - 12)}px` });
     }
     card.el.classList.toggle('has-context', open);
-    if (card.mobile) this.positionMobile(card);
+    card.layout?.position();
   }
 
-  private targetPath(ref: PreviewReference, origin: ReferenceOrigin): string {
+  private targetPath(ref: PreviewReference, origin: Pick<ReferenceOrigin, 'path'>): string {
     if (ref.kind !== 'heading') return numberedReferencePath(origin.path, ref.noteName) ?? '';
     // Outline positions refer to an already resolved vault file. Looking that
     // path up as a wikilink again could select another note with the same name.
@@ -760,34 +851,32 @@ export class PreviewManager {
     return this.host.headingPath(ref.linkpath, origin.path) ?? '';
   }
 
-  private async openMentions(card: Preview): Promise<void> {
+  private async openMentions(card: Preview, restore?: Bookmark['mentions']): Promise<void> {
     const target = card.target;
-    if (target?.kind !== 'equation' || !card.mentionsButton || card.mentions) return;
+    if (!target || target.kind === 'heading' || card.hit || !card.mentionsButton || card.mentions) return;
     const panel = createDetachedEl(card.el.ownerDocument, 'div');
     panel.className = 'reflo-mentions-panel';
     card.mentionsButton.parentElement!.before(panel);
     card.el.classList.add('has-mentions');
     card.mentionsButton.setAttribute('aria-expanded', 'true');
-    card.mentionsButton.textContent = '返回预览';
+    card.mentionsButton.textContent = t('返回预览', 'Back to preview');
     const mentions = new FormulaMentions(panel, {
       getIndex: path => this.host.getIndex(path, false),
       siblingMarkdownPaths: path => this.host.siblingMarkdownPaths(path),
+      previewMention: hit => this.previewMention(card, hit),
       followMention: async hit => {
         const success = await this.host.jump({ kind: 'mention', mention: hit }, this.host.originForPreview(card.origin), hit.path);
-        if (success && this.cards.has(card)) {
-          if (card.mobile) this.minimize(card);
-          else if (!card.pinned) this.close(card);
-        }
+        if (success && !card.pinned) this.close(card);
         return success;
       }
     }, { path: card.path, key: target.key, label: target.label, from: target.from },
-    { sourcePath: card.origin.path });
+    { sourcePath: card.sourcePath });
     card.mentions = mentions;
-    await mentions.open();
+    await mentions.open(restore?.scope, restore?.top);
     if (!this.cards.has(card) || card.mentions !== mentions) return;
-    if (card.mobile) this.positionMobile(card);
+    if (card.layout) card.layout.position();
     else if (card.pinned) this.fitPinned(card);
-    else {
+    else if (!card.past.length && !card.future.length) {
       this.position(card, card.sourceElement.getBoundingClientRect());
       const remaining = card.el.ownerDocument.defaultView!.innerHeight - card.el.getBoundingClientRect().top - 12;
       card.el.setCssStyles({ maxHeight: `${Math.max(120, remaining)}px` });
@@ -799,10 +888,11 @@ export class PreviewManager {
     card.mentions.destroy(); card.mentions = undefined;
     card.el.querySelector(':scope > .reflo-mentions-panel')?.remove();
     card.el.classList.remove('has-mentions');
-    card.mentionsButton!.textContent = '引用处';
+    card.mentionsButton!.textContent = t('引用处', 'Citations');
     card.mentionsButton!.setAttribute('aria-expanded', 'false');
   }
   private sameSource(card: Preview, ref: PreviewReference, origin: ReferenceOrigin): boolean {
+    if (card.hit || card.past.length || card.origin.path !== origin.path) return false;
     return ref.kind === 'heading' ? card.path === this.targetPath(ref, origin) && card.headingFrom === ref.headingFrom
       : card.origin.path === origin.path && card.noteName === ref.noteName;
   }
@@ -812,10 +902,31 @@ export class PreviewManager {
         card.origin.from = changes.mapPos(card.origin.from, 1);
         card.origin.to = changes.mapPos(card.origin.to, -1);
       }
-      if (card.path === path && card.targetFrom >= 0) card.targetFrom = changes.mapPos(card.targetFrom, 1);
       if (card.path === path) card.reader?.mapPositions(changes, source);
-      if (card.path === path && card.headingFrom !== undefined && card.headingFrom >= 0) {
-        card.headingFrom = changes.mapPos(card.headingFrom, 1, MapMode.TrackAfter) ?? -1;
+      const update = (step: Location) => {
+        if (step.hit?.targetPath === path && step.hit.targetFrom <= changes.length) {
+          step.hit.targetFrom = changes.mapPos(step.hit.targetFrom, 1);
+        }
+        if (step.path !== path) return;
+        if (step.targetFrom >= 0) step.targetFrom = step.targetFrom <= changes.length ? changes.mapPos(step.targetFrom, 1) : -1;
+        if (step.headingFrom !== undefined && step.headingFrom >= 0) {
+          step.headingFrom = step.headingFrom <= changes.length ? changes.mapPos(step.headingFrom, 1, MapMode.TrackAfter) ?? -1 : -1;
+        }
+        if (step.hit && step.hit.to <= changes.length) {
+          step.hit.from = changes.mapPos(step.hit.from, 1);
+          step.hit.to = changes.mapPos(step.hit.to, -1);
+        }
+      };
+      update(card);
+      for (const frame of [...card.past, ...card.future]) {
+        update(frame);
+        const span = frame.reader?.span;
+        if (!span || frame.path !== path) continue;
+        if (span.to > changes.length) frame.reader = undefined;
+        else {
+          span.from = changes.mapPos(span.from, 1);
+          span.to = changes.mapPos(span.to, -1);
+        }
       }
     }
   }
@@ -827,19 +938,28 @@ export class PreviewManager {
     for (const card of this.cards) {
       // A dragged card is a temporary comparison surface across reading tabs.
       // Its jump action still records the reader's current note and position.
-      card.active = (card.pen && card.pinned) || card.origin.path === path || card.path === path;
-      if (card.mobile && !card.active) this.minimize(card);
-      card.el.hidden = !card.active || card.collapsed;
-      if (card.restoreButton) card.restoreButton.hidden = !card.active || !card.collapsed;
+      if (card.mobile) {
+        if (!card.pinned && card.origin.path !== path) this.close(card);
+      } else {
+        card.el.hidden = card.origin.path !== path && card.path !== path;
+      }
     }
   }
   rename(from: string, to: string): void {
     for (const card of this.cards) {
       if (card.origin.path === from) card.origin.path = to;
-      const destination = card.heading ? (card.path === from ? to : card.path)
-        : numberedReferencePath(card.origin.path, card.noteName) ?? '';
-      if (card.path !== destination || card.path === from) {
-        card.path = destination;
+      const retarget = (frame: Location) => {
+        if (frame.sourcePath === from) frame.sourcePath = to;
+        if (frame.hit?.path === from) frame.hit.path = to;
+        if (frame.hit?.targetPath === from) frame.hit.targetPath = to;
+        const destination = frame.heading ? (frame.path === from ? to : frame.path)
+          : numberedReferencePath(frame.sourcePath, frame.noteName) ?? '';
+        const changed = frame.path !== destination || frame.path === from;
+        frame.path = destination;
+        return changed;
+      };
+      for (const frame of [...card.past, ...card.future]) retarget(frame);
+      if (retarget(card)) {
         card.request++; card.revision++; card.contentSignature = '';
         card.target = undefined; card.targetFrom = -1; card.jumpButton.disabled = true;
         delete card.el.dataset.chosen;
@@ -857,7 +977,6 @@ export class PreviewManager {
     this.closeMentions(card);
     card.reader?.destroy(); card.reader = undefined;
     card.revision++; card.abort.abort(); card.pendingComponent?.unload(); card.component.unload(); card.el.remove();
-    card.restoreButton?.remove();
     if (this.transient === card) this.transient = undefined;
   }
   destroy(): void {

@@ -2,7 +2,9 @@ import { StateEffect, StateField, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { editorInfoField, editorLivePreviewField } from 'obsidian';
 import { indexDocument } from './core/parser';
-import { displayName, type DocumentIndex, type Reference } from './core/model';
+import { displayReference, type DocumentIndex, type Reference } from './core/model';
+import { firstEndingAfter } from './core/context';
+import { currentLanguage, t } from './i18n';
 import type ReferenceBuoysPlugin from './main';
 import { dragConversionExtension } from './drag-conversion';
 import { createDetachedEl } from './ui/document-dom';
@@ -27,9 +29,10 @@ const flashField = StateField.define<DecorationSet>({
 });
 
 class ReferenceWidget extends WidgetType {
+  private readonly language = currentLanguage();
   constructor(private host: ReferenceBuoysPlugin, private ref: Reference, private path: string, private status: number) { super(); }
   eq(other: ReferenceWidget): boolean {
-    return this.path === other.path && this.ref.from === other.ref.from && this.ref.to === other.ref.to
+    return this.language === other.language && this.path === other.path && this.ref.from === other.ref.from && this.ref.to === other.ref.to
       && this.ref.key === other.ref.key && this.ref.noteName === other.ref.noteName
       && this.ref.definition === other.ref.definition && this.status === other.status;
   }
@@ -38,19 +41,20 @@ class ReferenceWidget extends WidgetType {
     if (this.ref.definition) {
       const el = createDetachedEl(doc, 'span');
       el.className = `reflo-caption-label${this.status === 0 ? ' is-invalid' : ''}`;
-      el.textContent = displayName(this.ref);
-      if (this.status === 0) el.setAttribute('aria-description', '编号标记前面需要紧接对应的内容块');
+      el.dataset.refloKey = this.ref.key;
+      el.textContent = displayReference(this.ref);
+      if (this.status === 0) el.setAttribute('aria-description', t('编号标记前面需要紧接对应的内容块', 'Place this label immediately below its content'));
       return el;
     }
     const button = createDetachedEl(doc, 'button');
     button.type = 'button';
     button.className = `reflo-reference reflo-${this.ref.kind}${this.status === 0 ? ' is-missing' : this.status > 1 ? ' is-ambiguous' : ''}`;
-    button.textContent = `（${displayName(this.ref)}）`;
+    button.textContent = displayReference(this.ref);
     button.dataset.refloKey = this.ref.key;
     // Obsidian turns aria-label into a visual tooltip. The visible button text
     // already supplies its accessible name; keep status separate from that tooltip.
-    if (this.status === 0) button.setAttribute('aria-description', '未找到目标');
-    else if (this.status > 1) button.setAttribute('aria-description', '存在重复编号');
+    if (this.status === 0) button.setAttribute('aria-description', t('未找到目标', 'Target not found'));
+    else if (this.status > 1) button.setAttribute('aria-description', t('存在重复编号', 'Duplicate label'));
     this.host.bindReference(button, this.ref, this.path, view);
     return button;
   }
@@ -61,10 +65,14 @@ function decorations(view: EditorView, host: ReferenceBuoysPlugin): DecorationSe
   if (!view.state.field(editorLivePreviewField, false)) return Decoration.none;
   const index = view.state.field(indexField);
   const path = view.state.field(editorInfoField, false)?.file?.path;
-  if (!path) return Decoration.none;
+  const visible = view.visibleRanges;
+  if (!path || !visible.length) return Decoration.none;
   const ranges = [];
-  for (const ref of index.references) {
-    if (!view.visibleRanges.some(r => ref.to > r.from && ref.from < r.to)) continue;
+  const end = visible[visible.length - 1].to;
+  for (let i = firstEndingAfter(index.references, visible[0].from); i < index.references.length; i++) {
+    const ref = index.references[i];
+    if (ref.from >= end) break;
+    if (!visible.some(r => ref.to > r.from && ref.from < r.to)) continue;
     // Arrow keys put the caret inside the token and reveal its exact editable source.
     if (view.state.selection.ranges.some(s => s.empty
       ? s.head > ref.from && s.head <= ref.to
@@ -89,8 +97,9 @@ export function editorExtensions(host: ReferenceBuoysPlugin): Extension[] {
       }
       if (update.docChanged) host.editorChanged(update);
       else host.observeEditor(update.view);
+      host.renames?.update(update);
     }
-    destroy(): void { host.forgetEditor(this.view); }
+    destroy(): void { host.renames?.forget(this.view); host.forgetEditor(this.view); }
   }, { decorations: value => value.decorations });
   return [indexField, live, flashField, ...(host.isMobile ? [] : [dragConversionExtension(host)])];
 }
