@@ -43,7 +43,7 @@ Hover over the first reference in the last sentence and pin the preview. Now hov
 - **Continue in the note.** Scroll through a section or its surrounding context, then click Jump to open the passage in the middle of the preview.
 - **Find where it’s used.** Click a rendered equation number or a target label to see its citations. Each card shows the section heading and highlights the citation alongside the typeset math. Pick a sentence to read it in context.
 - **See the connections.** Open the reference graph and use **Graph scope** to pick the folders for a course. Zoom into a note and drag a section or an equation to see which other steps it connects to.
-- **Review a rename.** After editing a heading or label, move the cursor away. Check the proposed changes and approve the references you want to update.
+- **Review a rename.** Edit a heading or label and move the cursor away. If any references need updating, compare the proposed changes and choose which ones to apply.
 - **Reuse a passage.** Select text in a desktop preview and copy it. The original LaTeX and reference markup come with it.
 
 ## Reference syntax
@@ -68,13 +68,13 @@ Put each `@#` marker on its own line. A figure and an equation can share a numbe
 
 Requires Obsidian 1.8.0 or later. Designed for Live Preview on Windows. Android support is experimental.
 
-1. Download the three plugin files from [Reference Buoys 2.0.6](https://github.com/Changeuu/ReferenceBuoys/releases/tag/2.0.6). For the guides and example notes, choose `reference-buoys-2.0.6.zip`. To build from source, run `npm ci` and `npm run build`.
+1. Open [Reference Buoys 2.0.7](https://github.com/Changeuu/ReferenceBuoys/releases/tag/2.0.7) and download the three plugin files under **Assets**. To build from source, run `npm ci` and `npm run build`.
 2. Copy `main.js`, `manifest.json` and `styles.css` directly into `.obsidian/plugins/reference-buoys/` in your vault. When upgrading, disable the plugin first and keep your existing `data.json`.
 3. Enable **Reference Buoys** under **Settings → Community plugins**. Restart Obsidian if the plugin isn’t listed yet.
 4. Choose **Follow Obsidian**, **English** or **简体中文** under **Reference Buoys → Language**. Your Markdown stays the same.
 
 On Android, tap a reference to preview it. On tablets, the optional pen mode lets you preview with the pen and jump with a finger.
 
-For an English walkthrough, copy the repository’s `examples/Reference graph` folder into your vault. Start with `Bound charge.md` and follow the [graph guide](GUIDE.md#reference-graph).
+For an English walkthrough, copy both notes from [examples/Reference graph](examples/Reference%20graph) into the same folder in your vault. Start with `Bound charge.md` and follow the [graph guide](GUIDE.md#reference-graph).
 
 [Full guide](GUIDE.md) · [Report a problem](https://github.com/Changeuu/ReferenceBuoys/issues) · [MIT license](https://github.com/Changeuu/ReferenceBuoys/blob/main/LICENSE) · Changeuu

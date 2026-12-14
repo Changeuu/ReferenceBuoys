@@ -1,4 +1,4 @@
-import { MarkdownView, Menu, Notice, type App, type MarkdownSectionInformation } from 'obsidian';
+import { MarkdownView, Menu, Notice, requireApiVersion, type App, type MarkdownSectionInformation } from 'obsidian';
 import type { EditorView } from '@codemirror/view';
 import type { ChangeDesc, Text } from '@codemirror/state';
 import { makeReadingAnchor, resolveReadingAnchor, type ReadingAnchor } from './core/reading-anchor';
@@ -16,7 +16,7 @@ export type ReadingMark = Position & { id: number };
 // The vault-scoped storage API was added in 1.8.7. Older versions use a
 // separate browser-local namespace, scoped by vault name.
 function storage(app: App) {
-  if (typeof app.loadLocalStorage === 'function' && typeof app.saveLocalStorage === 'function') {
+  if (requireApiVersion('1.8.7')) {
     return { read: (): unknown => app.loadLocalStorage(key),
       write: (data: unknown) => app.saveLocalStorage(key, data) };
   }

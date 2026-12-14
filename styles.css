@@ -97,7 +97,7 @@ button.reflo-reference.is-ambiguous { --reflo-accent: var(--text-warning); color
 .reflo-preview-body { padding: 20px 22px; overflow: auto; flex: 1 1 auto; min-height: 50px; overscroll-behavior: contain; font-family: var(--font-text); font-size: 16px; }
 .reflo-preview-body > :first-child { margin-top: 0; }
 .reflo-preview-body > :last-child { margin-bottom: 0; }
-.reflo-preview .reflo-preview-body mjx-container[display="true"] { margin: .65em 0; padding: 4px 0; }
+.reflo-preview .reflo-preview-body .MathJax[display="true"] { margin: .65em 0; padding: 4px 0; }
 .reflo-preview-body img { display: block; max-width: 100%; max-height: 350px; width: auto; object-fit: contain; margin: 0 auto; border-radius: 6px; }
 .reflo-preview-body .internal-embed { max-width: 100%; }
 .reflo-preview-body table { width: 100%; font-size: 13px; border-collapse: collapse; }
@@ -169,7 +169,7 @@ button.reflo-reference.is-ambiguous { --reflo-accent: var(--text-warning); color
 .reflo-context-page > :last-child { margin-bottom: .35em; }
 .reflo-context-target { background: color-mix(in srgb, var(--interactive-accent) 5%, transparent); border-inline-start: 2px solid var(--interactive-accent); }
 .reflo-context-target > .reflo-preview-body { min-height: 0; overflow: visible; overscroll-behavior: auto; }
-.reflo-preview .reflo-preview-context mjx-container[display="true"] { margin: .65em 0; }
+.reflo-preview .reflo-preview-context .MathJax[display="true"] { margin: .65em 0; }
 .reflo-context-page img { max-width: 100%; max-height: 350px; object-fit: contain; }
 .reflo-preview-context.is-grabbing, .reflo-preview-context.is-grabbing * { cursor: grabbing; user-select: none; }
 .reflo-candidate { display: flex; flex-direction: column; align-items: flex-start; width: 100%; height: auto; padding: 12px; margin: 7px 0; gap: 5px; text-align: left; white-space: normal; box-shadow: none; }
@@ -202,14 +202,24 @@ button.reflo-reference.is-ambiguous { --reflo-accent: var(--text-warning); color
   width: 44px; z-index: 22; cursor: grab; touch-action: none;
 }
 .reflo-bookmark-face {
-  display: block; pointer-events: none; flex: 0 0 14px; height: min(16px, 75%); background: var(--reflo-ink);
-  clip-path: polygon(0 0, 100% 0, 72% 50%, 100% 100%, 0 100%);
+  display: block; pointer-events: none; flex: 0 0 14px; height: min(16px, 75%);
+  /* A 10px ribbon with two 4px tips. The notch stays transparent over text. */
+  color: var(--reflo-ink);
+  --reflo-tip: currentColor;
+  background:
+    linear-gradient(90deg, currentColor 50%, var(--reflo-tip)) left / 10px 100% no-repeat,
+    linear-gradient(to bottom right, var(--reflo-tip) 48%, transparent 52%) top right / 4px 50% no-repeat,
+    linear-gradient(to top right, var(--reflo-tip) 48%, transparent 52%) bottom right / 4px 50% no-repeat;
   transform-origin: 0 50%; transition: transform 185ms cubic-bezier(.22,.74,.28,1);
 }
 .reflo-bookmark[data-edge] .reflo-bookmark-face { animation: reflo-ribbon-in 225ms cubic-bezier(.2,.82,.32,1.15); }
 .reflo-bookmark[aria-pressed="true"] .reflo-bookmark-face {
   transform: scale(2.4, 1.5); transition: transform 310ms cubic-bezier(.24,1.53,.37,1);
-  background: linear-gradient(90deg, var(--reflo-ink) 36%, color-mix(in srgb, var(--reflo-ink) 46%, transparent) 74%);
+  --reflo-tip: color-mix(in srgb, currentColor 46%, transparent);
+}
+@media (forced-colors: active) {
+  .reflo-bookmark-face { forced-color-adjust: none; color: ButtonText; }
+  .reflo-bookmark[aria-pressed="true"] .reflo-bookmark-face { color: Highlight; --reflo-tip: currentColor; }
 }
 .reflo-bookmark:focus-visible .reflo-bookmark-face { filter: brightness(1.25); }
 .reflo-bookmark-track > button.reflo-bookmark:focus-visible { outline: 2px solid var(--reflo-ink); outline-offset: -1px; }
@@ -217,7 +227,7 @@ button.reflo-reference.is-ambiguous { --reflo-accent: var(--text-warning); color
 .reflo-bookmark-track > button.reflo-bookmark.is-dragging {
   cursor: grabbing; transform: translate3d(var(--reflo-x, 0px), var(--reflo-y, 0px), 0);
 }
-.reflo-bookmark.is-dragging .reflo-bookmark-face { transform: scale(2.65, 1.55); background: var(--reflo-ink); opacity: .9; }
+.reflo-bookmark.is-dragging .reflo-bookmark-face { transform: scale(2.65, 1.55); --reflo-tip: currentColor; opacity: .9; }
 .reflo-bookmark.is-dragging::before {
   content: ""; position: absolute; height: 1px; top: 50%; left: calc(-1 * var(--reflo-x, 0px));
   width: var(--reflo-x, 0px); background: var(--reflo-ink); opacity: .5; pointer-events: none;
@@ -251,7 +261,7 @@ button.reflo-reference.is-ambiguous { --reflo-accent: var(--text-warning); color
 .reflo-suggestion-top strong { font-size: 13px; }
 .reflo-suggestion-top span { max-width: 180px; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; font-size: 11px; }
 .reflo-suggestion-math { min-height: 28px; max-height: 90px; overflow: hidden; font-size: .8em; margin-top: 7px; }
-.reflo-suggestion .reflo-suggestion-math mjx-container[display="true"] { margin: 0; }
+.reflo-suggestion .reflo-suggestion-math .MathJax[display="true"] { margin: 0; }
 .reflo-suggestion-caption { font-size: 11px; color: var(--text-muted); margin-top: 5px; }
 .reflo-settings-syntax { margin-top: 25px; background: var(--background-secondary); border-radius: 8px; padding: 16px; }
 .reflo-settings-syntax pre { font-size: 12px; white-space: pre-wrap; }
@@ -425,7 +435,7 @@ button.reflo-reference.is-ambiguous { --reflo-accent: var(--text-warning); color
 .reflo-target-preview { max-height: 40vh; overflow: auto; padding: 12px 16px; border: 1px solid var(--background-modifier-border); border-radius: 8px; }
 .reflo-target-preview > div > :first-child { margin-top: 0; }
 .reflo-target-preview > div > :last-child { margin-bottom: 0; }
-.reflo-target-preview mjx-container { max-width: none; }
+.reflo-target-preview .MathJax { max-width: none; }
 .reflo-target-editor details summary { cursor: pointer; color: var(--text-muted); font-size: var(--font-ui-small); }
 .reflo-target-editor pre { max-height: 30vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--font-ui-small); }
 .reflo-target-actions { display: flex; justify-content: flex-end; gap: 8px; }
@@ -439,7 +449,7 @@ button.reflo-reference.is-ambiguous { --reflo-accent: var(--text-warning); color
   min-width: 0;
   max-width: 100%;
 }
-:is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) mjx-container[display="true"] {
+:is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) .MathJax[display="true"] {
   display: block;
   width: 100%;
   max-width: 100%;
@@ -457,22 +467,22 @@ button.reflo-reference.is-ambiguous { --reflo-accent: var(--text-warning); color
    keeping its left edge reachable. MathJax's full-width layout retains the tag.
    Browser MathJax writes inline margin-left/right:0 on mjx-math, so this
    scoped margin override also needs to outrank an external inline style. */
-:is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) mjx-container[display="true"] > mjx-math {
+:is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) .MathJax[display="true"] > .MJX-TEX {
   display: block;
   width: max-content;
   margin-inline: var(--reflo-math-margin-start, auto) var(--reflo-math-margin-end, auto) !important;
 }
-:is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) mjx-container[display="true"] > mjx-math[width="full"] {
+:is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) .MathJax[display="true"] > .MJX-TEX[width="full"] {
   min-width: 100%;
 }
-:is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) mjx-container[display="true"][justify="left"] > mjx-math { --reflo-math-margin-start: 0px; }
-:is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) mjx-container[display="true"][justify="right"] > mjx-math { --reflo-math-margin-end: 0px; }
-body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) mjx-container[display="true"]::-webkit-scrollbar { height: 8px; }
-body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) mjx-container[display="true"]::-webkit-scrollbar-track { background: var(--background-secondary); border-radius: 4px; }
-body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) mjx-container[display="true"]::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb-bg, var(--text-faint)); border-radius: 4px; }
+:is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) .MathJax[display="true"][justify="left"] > .MJX-TEX { --reflo-math-margin-start: 0px; }
+:is(.reflo-preview-context, .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view)) .MathJax[display="true"][justify="right"] > .MJX-TEX { --reflo-math-margin-end: 0px; }
+body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) .MathJax[display="true"]::-webkit-scrollbar { height: 8px; }
+body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) .MathJax[display="true"]::-webkit-scrollbar-track { background: var(--background-secondary); border-radius: 4px; }
+body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdown-preview-view) .MathJax[display="true"]::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb-bg, var(--text-faint)); border-radius: 4px; }
 
 /* Keep a copy point beside each real tag, outside the mathematical content. */
-.reflo-preview :is(.reflo-preview-body, .reflo-preview-context) mjx-container.reflo-has-copy-tags {
+.reflo-preview :is(.reflo-preview-body, .reflo-preview-context) .reflo-copy-math.reflo-has-copy-tags {
   position: relative;
   box-sizing: border-box;
   padding-inline-end: 28px;
@@ -512,14 +522,14 @@ body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdow
 .reflo-preview button.reflo-formula-reference-copy.is-copied::before { content: '✓'; }
 /* Reserve room before the copy button attaches. Context can measure the
    rendered equation in the same turn, before the mutation observer runs. */
-.reflo-mobile-preview.is-formula > .reflo-preview-body mjx-container[display="true"],
-.reflo-mobile-preview :is(.reflo-preview-body, .reflo-preview-context) mjx-container.reflo-has-copy-tags {
+.reflo-mobile-preview.is-formula > .reflo-preview-body .MathJax[display="true"],
+.reflo-mobile-preview :is(.reflo-preview-body, .reflo-preview-context) .reflo-copy-math.reflo-has-copy-tags {
   box-sizing: border-box;
   padding-inline-end: 34px;
 }
 .reflo-mobile-preview button.reflo-formula-reference-copy { width: 28px; height: 30px; opacity: .75; }
 /* Keep the touch target inside the horizontal scroll area on single-line rows. */
-.reflo-mobile-preview .reflo-preview-context mjx-container.reflo-has-copy-tags {
+.reflo-mobile-preview .reflo-preview-context .reflo-copy-math.reflo-has-copy-tags {
   padding-block: 10px;
   margin-block: .2em;
 }
@@ -573,7 +583,7 @@ body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdow
   background:var(--rb-panel);color:var(--rb-text);border-radius:12px;box-shadow:0 10px 32px #0002;border:1px solid var(--rb-border);
   position:absolute; z-index:2;
 }
-.reflo-graph [hidden]{display:none!important}
+.reflo-graph :is(.reflo-graph-tooltip, .reflo-graph-detail)[hidden] { display: none; }
 .reflo-graph-tooltip{left:var(--rb-x);top:var(--rb-y);max-width:min(280px,90%);pointer-events:none;padding:6px 10px;font-size:12px;border-radius:7px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .reflo-graph-detail{right:12px;top:51px;width:min(296px,calc(100% - 24px));max-height:calc(100% - 104px);overflow:auto;overscroll-behavior:contain;padding:12px 15px;scrollbar-width:thin;overflow-wrap:anywhere}
 .reflo-graph-heading {justify-content:space-between;font-size:14px;margin-bottom:5px}
@@ -620,7 +630,7 @@ body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdow
 .reflo-graph .reflo-scope-list label {border-radius:5px;padding:6px}
 .reflo-graph .reflo-scope-list label:hover {background:var(--rb-border)}
 .reflo-graph .reflo-graph-scope input[type=checkbox] {margin:0;flex:0 0 auto;cursor:pointer;accent-color:var(--rb-hot)}
-.reflo-graph .reflo-scope-list label:has(input:checked) span {color:var(--rb-hot)}
+.reflo-graph .reflo-scope-list input:checked + span {color:var(--rb-hot)}
 .reflo-scope-footer {border-top:1px solid var(--rb-border);padding-top:8px}
 .reflo-scope-footer button.mod-cta {background:var(--rb-hot);color:var(--rb-bg);font-weight:600;box-shadow:none;border:none;border-radius:6px;padding:6px 15px;min-height:31px;cursor:pointer}
 .reflo-scope-footer button:disabled {opacity:.45;cursor:default}
@@ -693,7 +703,7 @@ body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdow
 .reflo-rename-summary { color: var(--text-muted); }
 .reflo-rename-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
 .reflo-rename-compare { overflow: auto; overflow-wrap: anywhere; margin-block: 12px; padding-block: 8px; border-top: 1px solid var(--background-modifier-border); }
-.reflo-rename-compare mjx-container[display] { min-width: max-content; }
+.reflo-rename-compare .MathJax[display] { min-width: max-content; }
 
 .reflo-formula-mentions-list > li + li { margin-top: 7px; }
 .reflo-formula-mentions-list .reflo-formula-mention {
@@ -743,6 +753,6 @@ body:not(.is-mobile) .reflo-body-math-scroll :is(.markdown-source-view, .markdow
   overscroll-behavior-x: contain; scrollbar-width: thin; padding: .14em 0;
 }
 .reflo-mention-math.is-display { display: block; }
-.reflo-mention-math mjx-container { pointer-events: none; }
-.reflo-mention-math mjx-container[display="true"] { margin: .16em 0; min-width: max-content; }
+.reflo-mention-math .MathJax { pointer-events: none; }
+.reflo-mention-math .MathJax[display="true"] { margin: .16em 0; min-width: max-content; }
 .reflo-mobile-preview .reflo-formula-mentions-list .reflo-formula-mention { padding: 8px; }

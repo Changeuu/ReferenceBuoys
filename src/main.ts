@@ -2,7 +2,7 @@ import { t, currentLanguage, setLanguage } from './i18n';
 import { RenameMonitor } from './rename';
 import { attachTargetMentions } from './ui/target-mentions';
 import { GraphWorkspace } from './ui/graph-view';
-import { getLanguage, Plugin, Platform, resolveSubpath, type WorkspaceLeaf, MarkdownView, TFile, Notice, Menu, editorInfoField, type Editor, type MarkdownPostProcessorContext } from 'obsidian';
+import { getLanguage, requireApiVersion, Plugin, Platform, resolveSubpath, type WorkspaceLeaf, MarkdownView, TFile, Notice, Menu, editorInfoField, type Editor, type MarkdownPostProcessorContext } from 'obsidian';
 import { ChangeSet } from '@codemirror/state';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
 import { indexDocument, contextExcerpt, parseReference, REFERENCE_PATTERN } from './core/parser';
@@ -67,7 +67,9 @@ export default class ReferenceBuoysPlugin extends Plugin {
   async onload(): Promise<void> {
     const saved: unknown = await this.loadData();
     this.settings = loadSettings(saved);
-    setLanguage(this.settings.language, typeof getLanguage === 'function' ? getLanguage() : undefined);
+    let locale: string | undefined;
+    if (requireApiVersion('1.8.7')) locale = getLanguage();
+    setLanguage(this.settings.language, locale);
     this.language = currentLanguage();
     const workspaceDocument = this.app.workspace.containerEl.ownerDocument;
     this.previews = new PreviewManager(this);

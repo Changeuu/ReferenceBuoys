@@ -32,6 +32,7 @@ export class RenameMonitor {
   // update. Retain the pre-conflict snapshot only for the very next edit of
   // that same name, with no intervening text changes.
   private conflicts = new Map<EditorView, { draft: Draft; after: DocumentIndex }>();
+  private checking?: { view: EditorView };
   private banner?: { view: EditorView; el: HTMLElement };
   private modal?: RenameDialog;
   private stopped = false;
@@ -46,6 +47,7 @@ export class RenameMonitor {
       this.forget(view); return;
     }
     if (update.docChanged) {
+      if (this.checking?.view === view) this.checking = undefined;
       if (this.banner?.view === view) this.dismiss();
       if (!view.hasFocus || update.transactions.some(tr => tr.isUserEvent('undo') || tr.isUserEvent('redo')
         || tr.isUserEvent('input.reflo-sync') || tr.annotation(Transaction.remote))) {
@@ -114,40 +116,82 @@ export class RenameMonitor {
       const matches = occurrences(after, next);
       if (matches.length > 1) {
         this.conflicts.set(view, { draft, after });
-        this.notify(view,
+        const compare = () => this.notify(view,
           t('本篇已有', 'Already used in this note:') + ' ' + displayName(next),
           t('比较位置', 'Compare'),
           () => this.open(new CollisionDialog(this.host, matches)));
+        if (next.kind !== 'heading') { compare(); return; }
+        // Duplicate headings are common in notes. Offer comparison only when
+        // the renamed section actually had links, even if it cannot be synced.
+        const old = draft.old;
+        if (old?.kind !== 'heading') return;
+        const affected = (path: string, source: DocumentIndex) => source.headingLinks.some(ref => {
+          if (!ref.label.split('#').some(part => part.trim() === old.label)
+            || this.host.headingPath(ref.linkpath, path) !== draft.path) return false;
+          const target = this.host.navigationTargets(draft.before, ref.key)[0];
+          return target && target.from >= old.from && target.from < old.to;
+        });
+        if (affected(draft.path, after)) compare();
+        else void this.checkHeadings(view, draft, after, this.headingCandidates(draft.path, old.label), affected, compare);
         return;
       }
       if (!draft.old) return;
       const plan: Rename = { path: draft.path, before: draft.before, after, old: draft.old, next };
       if (!canSync(plan)) return;
       const local = planRevisions(plan, plan.path, after, this.host);
-      const paths = this.candidates(plan);
+      const heading = plan.old.kind === 'heading';
+      const paths = heading ? this.headingCandidates(plan.path, plan.old.label)
+        : this.host.siblingMarkdownPaths(plan.path).filter(p => p !== plan.path);
       if (!local.length && !paths.length) return;
-      const summary = local.length ? t('本篇', 'This note') + ' ' + local.length : t('检查跨篇引用', 'Check other notes');
-      this.notify(view, displayName(plan.old) + ' → ' + displayName(next) + ' · ' + summary,
+      const summary = local.length ? t('本篇', 'This note') + ' ' + local.length
+        : heading ? t('有跨篇引用', 'Referenced in another note') : t('检查跨篇引用', 'Check other notes');
+      const review = () => this.notify(view, displayName(plan.old) + ' → ' + displayName(next) + ' · ' + summary,
         t('查看修改', 'Review'), () => this.open(new ReviewDialog(this.host, view, plan, local, paths)));
+      if (!heading || local.length) review();
+      else void this.checkHeadings(view, draft, after, paths,
+        (path, source) => planRevisions(plan, path, source, this.host).length > 0, review);
     }, 340);
     draft.timer = { win, id };
   }
 
-  private candidates(plan: Rename): string[] {
-    if (plan.old.kind !== 'heading') return this.host.siblingMarkdownPaths(plan.path).filter(p => p !== plan.path);
-    // resolvedLinks is a file-level shortlist only. Every wikilink still needs individual verification.
+  private headingCandidates(target: string, label: string): string[] {
+    // File-level backlinks may point to another section. Prefer live editors,
+    // then use cached link text to avoid reading unrelated closed notes.
+    const { metadataCache, workspace, vault } = this.host.app;
     const paths = new Set<string>();
-    for (const [path, links] of Object.entries(this.host.app.metadataCache.resolvedLinks ?? {})) {
-      if (links[plan.path]) paths.add(path);
-    }
-    for (const leaf of this.host.app.workspace.getLeavesOfType('markdown')) {
+    for (const leaf of workspace.getLeavesOfType('markdown')) {
       if (leaf.view instanceof MarkdownView && leaf.view.file) paths.add(leaf.view.file.path);
     }
-    paths.delete(plan.path);
+    for (const [path, links] of Object.entries(metadataCache.resolvedLinks ?? {})) {
+      if (!links[target] || path === target || paths.has(path)) continue;
+      const file = vault.getAbstractFileByPath(path);
+      if (!(file instanceof TFile) || file.extension !== 'md') continue;
+      const cached = metadataCache.getFileCache?.(file);
+      if (!cached || cached.links?.some(link => link.link.includes('#') && link.link.includes(label))) paths.add(path);
+    }
+    paths.delete(target);
     return [...paths];
   }
 
+  private async checkHeadings(view: EditorView, draft: Draft, after: DocumentIndex, paths: string[],
+    affected: (path: string, source: DocumentIndex) => boolean, show: () => void): Promise<void> {
+    const check = this.checking = { view };
+    try {
+      for (const path of paths) {
+        const index = await this.host.getIndex(path, false).catch(() => undefined);
+        if (this.checking !== check || this.stopped || !view.dom.isConnected || pathOf(view) !== draft.path
+          || view.state.field(indexField, false) !== after || view.composing || inName(view, draft.span)) return;
+        // A single verified match is enough to offer review. The dialog
+        // rechecks all candidates against their current contents before edits.
+        if (index && affected(path, index)) { show(); return; }
+      }
+    } finally {
+      if (this.checking === check) this.checking = undefined;
+    }
+  }
+
   private notify(view: EditorView, message: string, label: string, action: () => void): void {
+    this.checking = undefined;
     this.dismiss();
     const el = view.dom.createDiv({ cls: 'reflo-rename-notice', attr: { role: 'status' } });
     this.banner = { view, el };
@@ -169,6 +213,7 @@ export class RenameMonitor {
     draft.timer = undefined;
   }
   forget(view: EditorView): void {
+    if (this.checking?.view === view) this.checking = undefined;
     const draft = this.drafts.get(view);
     if (draft) this.cancelTimer(draft);
     this.drafts.delete(view);

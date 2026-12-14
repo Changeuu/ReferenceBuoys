@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 for (const mode of ['legacy', 'declarative'] as const) {
   test(`language changes refresh visible references without editing the note (${mode})`, async ({ page }) => {
-    await page.goto('/');
+    await page.goto(mode === 'legacy' ? '/?api=1.8.0' : '/?api=1.13.0');
     await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
     const source = await page.evaluate(() => window.lab.cm.state.doc.toString());
     await page.evaluate(api => window.lab.showSettings(api), mode);

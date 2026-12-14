@@ -484,6 +484,25 @@ test('a reading view uses the visible section and restores its source line witho
   expect(await page.evaluate(() => [window.lab.readingLine,window.lab.cm.hasFocus])).toEqual([middle,false]);
 });
 
+for (const version of ['1.8.0', '1.8.7', '1.13.0']) {
+  test('bookmark storage follows the API available in Obsidian ' + version, async ({page}) => {
+    await page.route('**/examples/*.md', r => r.fulfill({body:note, contentType:'text/plain; charset=utf-8'}));
+    await page.goto('/?api=' + version);
+    await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
+    await add(page, middle);
+    const key = version === '1.8.0' ? 'reference-buoys:reading-bookmarks:v1:test-vault'
+      : 'lab-vault:reference-buoys:reading-bookmarks:v1';
+    expect(await page.evaluate(key => !!localStorage.getItem(key), key)).toBe(true);
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
+    await markedAt(page, middle);
+    await command(page, 'resume-reading-bookmark');
+    await expectCentred(page, middle);
+    await command(page, 'clear-reading-bookmark');
+    await expect(markers(page)).toHaveCount(0);
+  });
+}
+
 test('device storage survives a rename, stays independent of settings and is absent on another device', async ({ page, browser }) => {
   await open(page);
   await add(page, middle);

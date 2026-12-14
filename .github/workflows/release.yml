@@ -29,7 +29,6 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run test:ui -- --workers=2
-      - run: npm run package
       - name: Attest plugin files
         uses: actions/attest@v4
         with:
@@ -49,4 +48,4 @@ jobs:
           if (Test-Path -LiteralPath $notesPath) {
             $notesArgs = @('--notes-file', $notesPath)
           }
-          gh release create "$env:RELEASE_TAG" main.js manifest.json styles.css "dist/reference-buoys-$env:RELEASE_TAG.zip" "dist/reference-buoys-$env:RELEASE_TAG.sha256" --verify-tag --title "Reference Buoys $env:RELEASE_TAG" @notesArgs
+          gh release create "$env:RELEASE_TAG" main.js manifest.json styles.css --verify-tag --title "Reference Buoys $env:RELEASE_TAG" @notesArgs

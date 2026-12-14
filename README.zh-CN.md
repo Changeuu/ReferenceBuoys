@@ -43,7 +43,7 @@ $$
 - **接着读原文。** 在章节预览或展开的上下文里滚动后，点「跳转」就能从预览中间那段接着读。
 - **看它用在哪里。** 点原文里的公式编号或目标标记，就能反查引用处。卡片右上角标出所在章节，原句中的公式会排版显示，本次引用会高亮。点其中一句，在窗内读它的上下文。
 - **看各章怎么连起来。** 打开引用图谱，在「图谱范围」里勾选这门课的几个文件夹。放大一篇笔记，拖动小节或公式，看看它和哪些推导相连。
-- **改名时核对引用。** 改完标题或编号，把光标移开。查看新旧写法，勾选需要同步的引用后再确认。
+- **改名时核对引用。** 改完标题或编号，把光标移开。如有需要更新的引用，可以对照新旧写法，勾选要同步的引用后再确认。
 - **把推导摘进笔记。** 在电脑上圈选预览中的一段文字，按 Ctrl+C。粘贴后，公式仍是 LaTeX，编号引用也保留原来的写法。
 
 ## 引用语法
@@ -68,13 +68,13 @@ $$
 
 需要 Obsidian 1.8.0 或更高版本。主要面向 Windows 实时预览，Android 目前为试用支持。
 
-1. 从 [Reference Buoys 2.0.6 发布页](https://github.com/Changeuu/ReferenceBuoys/releases/tag/2.0.6) 下载三个插件文件。需要指南和示例笔记时，可下载 `reference-buoys-2.0.6.zip`。从源码构建时，在项目目录依次运行 `npm ci` 和 `npm run build`。
+1. 打开 [Reference Buoys 2.0.7 发布页](https://github.com/Changeuu/ReferenceBuoys/releases/tag/2.0.7)，从 **Assets** 下载三个插件文件。从源码构建时，在项目目录依次运行 `npm ci` 和 `npm run build`。
 2. 将 `main.js`、`manifest.json` 和 `styles.css` 直接放进笔记库的 `.obsidian/plugins/reference-buoys/`。升级时先禁用插件，只替换这三个文件，保留原有的 `data.json`。
 3. 在「设置 → 第三方插件」启用 **Reference Buoys**。列表还没刷新时，重启 Obsidian。
 4. 在插件设置中，可以将「界面语言」设为跟随 Obsidian、简体中文或 English。切换语言不改 Markdown。
 
 Android 上轻点引用即可预览。在平板上开启「手写笔阅读模式」后，用笔点开预览，用手指点按跳转。
 
-想试一试？把仓库里的 `examples` 文件夹复制到库中，打开「引用浮标体验.md」。也可以打开「引用图谱」里的「束缚电荷.md」，在新标签页打开图谱，搜索 `2.13`。详见[引用图谱指南](GUIDE.zh-CN.md#引用图谱)。
+想试一试？把仓库里的 [examples](examples) 文件夹复制到库中，打开「引用浮标体验.md」。也可以打开「引用图谱」里的「束缚电荷.md」，在新标签页打开图谱，搜索 `2.13`。详见[引用图谱指南](GUIDE.zh-CN.md#引用图谱)。
 
 [完整使用指南](GUIDE.zh-CN.md) · [反馈问题](https://github.com/Changeuu/ReferenceBuoys/issues) · [MIT 许可证](https://github.com/Changeuu/ReferenceBuoys/blob/main/LICENSE) · Changeuu

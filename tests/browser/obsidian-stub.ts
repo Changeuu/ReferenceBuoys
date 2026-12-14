@@ -40,7 +40,19 @@ export class MarkdownView {
   getMode() { return 'source'; }
   setEphemeralState() {}
 }
-export function getLanguage() { return 'zh'; }
+const version = (new URLSearchParams(location.search).get('api') ?? '1.13.0').split('.').map(Number);
+export function requireApiVersion(minimum: string): boolean {
+  const wanted = minimum.split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    const delta = (version[i] ?? 0) - (wanted[i] ?? 0);
+    if (delta) return delta > 0;
+  }
+  return true;
+}
+export function getLanguage() {
+  if (!requireApiVersion('1.8.7')) throw new Error('Language API unavailable');
+  return 'zh';
+}
 export class ItemView extends Component {
   contentEl = document.createElement('div');
   app: any;

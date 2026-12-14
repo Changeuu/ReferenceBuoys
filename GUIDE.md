@@ -10,11 +10,11 @@ Existing heading links such as `[[#Energy]]` and `[[Mechanics#Energy]]` also sup
 
 Built for **Live Preview**, with manual numbering and support for sublabels such as `1.13a` and `1.13b`.
 
-**Version 2.0.6 · Windows + Android (experimental) · Obsidian 1.8.0 or later**
+**Version 2.0.7 · Windows + Android (experimental) · Obsidian 1.8.0 or later**
 
 ## Installation
 
-Download the three plugin files from [GitHub releases](https://github.com/Changeuu/ReferenceBuoys/releases/latest). The plugin ZIP also includes the guides and example notes.
+Download `main.js`, `manifest.json` and `styles.css` under **Assets** on the [GitHub release page](https://github.com/Changeuu/ReferenceBuoys/releases/latest).
 
 1. Create a folder called `reference-buoys` under `.obsidian/plugins/` in your vault.
 2. Copy `main.js`, `manifest.json` and `styles.css` directly into that folder.
@@ -30,7 +30,7 @@ Download the three plugin files from [GitHub releases](https://github.com/Change
    ```
 
 3. In Obsidian, open **Settings → Community plugins** and enable **Reference Buoys**. Restart Obsidian if the plugin does not appear yet.
-4. To try the examples, copy the repository’s `examples` folder or the release archive’s `示例笔记` folder into your vault and switch to **Live Preview**. Start with `Reference graph/Bound charge.md` for the English walkthrough or `引用浮标体验.md` for the Chinese introduction.
+4. To try the examples, copy the repository’s [examples](examples) folder into your vault and switch to **Live Preview**. Start with `Reference graph/Bound charge.md` for the English walkthrough or `引用浮标体验.md` for the Chinese introduction.
 
 **When upgrading**, disable the plugin, replace just those three files, then enable it again. Keep your existing `data.json` to preserve settings.
 
@@ -80,7 +80,7 @@ If the map looks crowded, reduce **Display options → Link density**. Open **Ne
 
 ## Reviewing renames
 
-Edit a plain heading, an equation tag or a target label in the editor, then move the cursor outside the name. The plugin waits for the edit and input method to settle. When a review is available, choose **Review** to compare the proposed changes. Keep only the checkboxes you want, then choose **Update selected**. **Dismiss** leaves the references unchanged.
+Edit a plain heading, an equation tag or a target label in the editor, then move the cursor outside the name. The plugin waits for the edit and input method to settle. For headings, it only offers a review if it finds links to update. Choose **Review** to compare the proposed changes. Keep only the checkboxes you want, then choose **Update selected**. **Dismiss** leaves the references unchanged.
 
 - A duplicate name can bring up **Compare**. Check the original passages and choose the new label yourself.
 - Review preserves link aliases and file paths. Numbered references are checked in this note and explicit references from the same folder. For headings, the candidate list uses Obsidian’s link metadata and open notes.
@@ -499,7 +499,7 @@ Adjust whether context is expanded by default, autocomplete, and conversion temp
 
 This build targets **Windows desktop and Android (experimental), especially Live Preview**. Plain numbered references and autocomplete are local to the current note. Explicit two-brace references can name a Markdown note directly in the same folder. Heading wikilinks can name notes elsewhere in the vault and remain independent of numbered-reference syntax. Automatic numbering is not supported. iOS has not been tested.
 
-Automated tests cover parsing, context extraction, position tracking, heading section boundaries, cross-note return stacks, selected-reference conversion, template generation, definition/theorem target creation, formula overflow, multi-tag row highlighting, focused equation previews, CodeMirror widgets, and browser interactions. Browser tests use a simplified Obsidian API with real CodeMirror and MathJax. Earlier versions have been tried in Obsidian on Windows. Version 2.0.6 still needs hands-on testing in Obsidian on Windows and Android.
+Automated tests cover parsing, context extraction, position tracking, heading section boundaries, cross-note return stacks, selected-reference conversion, template generation, definition/theorem target creation, formula overflow, multi-tag row highlighting, focused equation previews, CodeMirror widgets, and browser interactions. Browser tests use a simplified Obsidian API with real CodeMirror and MathJax. Earlier versions have been tried in Obsidian on Windows. Version 2.0.7 still needs hands-on testing in Obsidian on Windows and Android.
 
 Suggested checks when trying the plugin:
 
@@ -513,6 +513,12 @@ Suggested checks when trying the plugin:
 To [report an issue](https://github.com/Changeuu/ReferenceBuoys/issues), include your Obsidian version, theme, a minimal example note, and the steps that trigger the problem. Use sample content that you are comfortable sharing.
 
 ## Changelog
+
+### 2.0.7
+
+- Renaming a heading now prompts you to review changes only when a link needs updating.
+- Check the Obsidian version before using newer APIs for language detection, bookmark storage and settings.
+- GitHub releases now include just the three plugin files. The [example notes](examples) are available in the repository.
 
 ### 2.0.6
 
@@ -713,7 +719,7 @@ After building, copy `main.js`, `manifest.json` and `styles.css` from the projec
 
 Source layout: `src/core` handles parsing and position tracking, `src/editor.ts` handles Live Preview, and `src/ui` contains the preview windows and return markers.
 
-See the [Git maintenance guide (Chinese)](https://github.com/Changeuu/ReferenceBuoys/blob/main/GIT_GUIDE.md) for repository and release steps. Keep both READMEs in sync when updating features or versions. Pushes to `main` run basic checks; pushing a tag that matches the version builds and publishes the installation package.
+See the [Git maintenance guide (Chinese)](https://github.com/Changeuu/ReferenceBuoys/blob/main/GIT_GUIDE.md) for repository and release steps. Keep both READMEs in sync when updating features or versions. Pushes to `main` run automated checks. Pushing a tag that matches the version builds and publishes the three plugin files.
 
 ## Acknowledgments
 

@@ -28,6 +28,72 @@ async function leave(page: Page) {
 }
 const text = (page: Page) => page.evaluate(() => window.lab.cm.state.doc.toString());
 
+test('an open pane, a file backlink or another section never prompt for an unused heading', async ({ page }) => {
+  await page.evaluate(() => {
+    const lab = window.lab, { app, addFile, addPane, file } = lab;
+    addFile('其他.md', '## 旧标题\n[[#旧标题]] [[引用浮标体验#其余|旧标题]]');
+    addPane('其他.md');
+    addFile('目录.md', '[[引用浮标体验]] [[引用浮标体验#其余]]');
+    app.metadataCache.resolvedLinks = { '目录.md': { [file.path]: 2 } };
+    app.metadataCache.getFileCache = () => ({ links: [{ link: '引用浮标体验' }, { link: '引用浮标体验#其余' }] });
+    const read = app.vault.cachedRead;
+    lab.renameReads = [];
+    app.vault.cachedRead = (f: any) => { lab.renameReads.push(f.path); return read(f); };
+  });
+  for (const next of ['新标题', '其余']) {
+    await start(page, '## 旧标题\n正文\n## 其余\n[[#其余]]', '旧标题', next);
+    await leave(page);
+    await page.waitForTimeout(600);
+    await expect(page.locator(notice)).toHaveCount(0);
+  }
+  expect(await page.evaluate(() => window.lab.renameReads)).not.toContain('目录.md');
+});
+
+test('a verified cross-note heading link alone opens review and preserves its alias', async ({ page }) => {
+  await page.evaluate(() => {
+    const { app, addFile, file, files } = window.lab;
+    addFile('目录.md', '[[引用浮标体验#旧标题|去看原文]]');
+    app.metadataCache.resolvedLinks = { '目录.md': { [file.path]: 1 } };
+    app.metadataCache.getFileCache = () => ({ links: [{ link: '引用浮标体验#旧标题' }] });
+    app.vault.process = async (f: any, fn: (source: string) => string) => {
+      const entry = files.get(f.path);
+      entry.source = fn(entry.source);
+    };
+  });
+  await start(page, '## 旧标题\n正文', '旧标题', '新标题');
+  await leave(page);
+  await expect(page.locator(notice)).toContainText('跨篇引用');
+  await page.locator(review).click();
+  await expect(page.locator('.reflo-rename-list del')).toHaveText('[[引用浮标体验#旧标题|去看原文]]');
+  await page.locator(apply).click();
+  await expect(page.locator('.reflo-rename-list')).toHaveCount(0);
+  expect(await page.evaluate(() => window.lab.files.get('目录.md').source)).toBe('[[引用浮标体验#新标题|去看原文]]');
+});
+
+test('a late backlink read cannot prompt for a superseded heading edit', async ({ page }) => {
+  await page.evaluate(() => {
+    const lab = window.lab, { app, addFile, file } = lab;
+    addFile('索引.md', '[[引用浮标体验#旧标题]]');
+    app.metadataCache.resolvedLinks = { '索引.md': { [file.path]: 1 } };
+    const read = app.vault.cachedRead;
+    app.vault.cachedRead = async (f: any) => {
+      if (f.path === '索引.md') await new Promise(resolve => { lab.releaseRead = resolve; });
+      return read(f);
+    };
+  });
+  await start(page, '## 旧标题\n正文', '旧标题', '临时标题');
+  await leave(page);
+  await page.waitForFunction(() => !!window.lab.releaseRead);
+  await expect(page.locator(notice)).toHaveCount(0);
+  await page.evaluate(() => {
+    const { cm, releaseRead } = window.lab;
+    cm.dispatch({ changes: { from: 3, to: 7, insert: '最后的标题' }, selection: { anchor: 8 }, userEvent: 'input.type' });
+    releaseRead();
+  });
+  await page.waitForTimeout(450);
+  await expect(page.locator(notice)).toHaveCount(0);
+});
+
 test('does not interrupt typing, preserves wikilink aliases, reviews selected edits and supports undo', async ({ page }) => {
   const source = '## 原标题\n正文 [[#原标题|显示文字]] 再去 [[#原标题]]。';
   await start(page, source, '原标题', '新');

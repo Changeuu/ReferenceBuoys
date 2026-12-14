@@ -1,5 +1,5 @@
 import { setLanguage, t } from './i18n';
-import { PluginSettingTab, Setting, type App, type SettingDefinitionRender } from 'obsidian';
+import { PluginSettingTab, requireApiVersion, Setting, type App, type SettingDefinitionRender } from 'obsidian';
 import type ReferenceBuoysPlugin from './main';
 import { renderConversionSettings } from './ui/conversion-settings';
 
@@ -33,8 +33,8 @@ export class ReferenceSettingsTab extends PluginSettingTab {
               settings.language = value;
               setLanguage(value);
               await host.saveSettings();
-              if (typeof this.update === 'function') this.update();
-              else this.display();
+              if (requireApiVersion('1.13.0')) this.update();
+              else this.renderLegacy();
             });
         });
       }
@@ -111,7 +111,9 @@ export class ReferenceSettingsTab extends PluginSettingTab {
   }
 
   // Obsidian 1.8–1.12 calls display() instead of reading setting definitions.
-  display(): void {
+  display(): void { this.renderLegacy(); }
+
+  private renderLegacy(): void {
     this.containerEl.empty();
     for (const definition of this.getSettingDefinitions()) {
       const row = new Setting(this.containerEl).setName(definition.name);

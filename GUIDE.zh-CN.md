@@ -10,11 +10,11 @@
 
 专为**实时预览**设计，保留你手动规划的编号，支持 `1.13a`、`1.13b` 等子标号。
 
-**2.0.6 · Windows + Android（试用）· Obsidian 1.8.0 或更新版本**
+**2.0.7 · Windows + Android（试用）· Obsidian 1.8.0 或更新版本**
 
 ## 安装
 
-从 [GitHub 发布页](https://github.com/Changeuu/ReferenceBuoys/releases/latest) 下载三个插件文件。插件压缩包还附有指南和示例笔记。
+从 [GitHub 发布页](https://github.com/Changeuu/ReferenceBuoys/releases/latest) 的 **Assets** 下载 `main.js`、`manifest.json` 和 `styles.css`。
 
 1. 在笔记库的 `.obsidian/plugins/` 下创建 `reference-buoys` 文件夹。
 2. 将 `main.js`、`manifest.json` 和 `styles.css` 直接放进去。
@@ -30,7 +30,7 @@
    ```
 
 3. 在 Obsidian 的「设置 → 第三方插件」中启用 **Reference Buoys**。如果列表还没刷新，重启一次 Obsidian。
-4. 想试用示例时，把仓库的 `examples` 文件夹或发布包中的「示例笔记」复制到笔记库。打开 `引用浮标体验.md`，切到**实时预览**。
+4. 想试用示例时，把仓库的 [examples](examples) 文件夹复制到笔记库。打开 `引用浮标体验.md`，切到**实时预览**。
 
 **从旧版升级时**，先禁用插件，只替换这三个文件，再重新启用。保留原来的 `data.json` 设置文件。
 
@@ -82,7 +82,7 @@
 
 ## 改名后核对引用
 
-直接修改普通章节标题、公式的 `\tag` 或目标编号后，把光标移出名称。插件会等编辑和输入法组词结束。看到提示后，点「查看修改」，对照新旧写法，勾选需要更新的引用，再点「同步选中项」。点「忽略」会保留原来的引用。
+直接修改普通章节标题、公式的 `\tag` 或目标编号后，把光标移出名称。插件会等编辑和输入法组词结束。修改标题时，只有找到需要更新的链接，才会提示你核对引用。点「查看修改」，对照新旧写法，勾选需要更新的引用，再点「同步选中项」。点「忽略」会保留原来的引用。
 
 - 如果新编号或标题已被占用，点「比较位置」核对两处原文，再自己决定如何命名。插件不会自动调整编号。
 - 同步保留双链别名和文件路径。编号引用检查本篇与同文件夹中明确指向本篇的写法。章节引用的候选笔记来自 Obsidian 的链接信息和当前已打开的笔记。
@@ -497,7 +497,7 @@ $$
 
 当前版本主要面向 **Windows 桌面端、Android（试用）和实时预览模式**。普通编号引用和候选只限本篇，两组花括号的写法可以明确指定同文件夹这一层的 Markdown 笔记；章节双链保留独立语法，可以指定库中其他位置的笔记。没有自动编号。iOS 尚未测试。
 
-自动化测试覆盖解析、上下文提取、位置跟踪、章节范围、跨笔记返回、选中转换、模板生成、定义和定理目标、公式溢出、多编号高亮和递等式聚焦预览。浏览器组件测试使用简化的 Obsidian API 及真实的 CodeMirror、MathJax。早期版本已在 Windows Obsidian 中手动试用。2.0.6 仍待在 Windows 和 Android 的 Obsidian 中实测。
+自动化测试覆盖解析、上下文提取、位置跟踪、章节范围、跨笔记返回、选中转换、模板生成、定义和定理目标、公式溢出、多编号高亮和递等式聚焦预览。浏览器组件测试使用简化的 Obsidian API 及真实的 CodeMirror、MathJax。早期版本已在 Windows Obsidian 中手动试用。2.0.7 仍待在 Windows 和 Android 的 Obsidian 中实测。
 
 建议先依次尝试：
 
@@ -511,6 +511,12 @@ $$
 如果遇到问题，请在 [Issues](https://github.com/Changeuu/ReferenceBuoys/issues) 中提供 Obsidian 版本、使用的主题、最小复现笔记，以及发生问题的操作。公式或图表内容可以换成不涉及隐私的示例。
 
 ## 更新记录
+
+### 2.0.7 更新
+
+- 修改章节标题后，只有找到需要更新的链接，才会提示核对引用。
+- 读取界面语言、保存书签和刷新设置时，会先检查 Obsidian 版本，再调用相应接口。
+- GitHub 发布页只上传三个插件文件。[示例笔记](examples) 可从仓库获取。
 
 ### 2.0.6 更新
 
@@ -712,7 +718,7 @@ npm run build
 
 源码结构：`src/core` 负责解析和位置跟踪，`src/editor.ts` 负责实时预览，`src/ui` 负责预览窗和返回浮标。
 
-仓库维护和发版步骤见 [Git 使用说明](https://github.com/Changeuu/ReferenceBuoys/blob/main/GIT_GUIDE.md)。更新功能或版本时，请同步维护中英文 README。推送到 `main` 会运行基础检查；推送与版本号一致的标签会自动构建并发布安装包。
+仓库维护和发版步骤见 [Git 使用说明](https://github.com/Changeuu/ReferenceBuoys/blob/main/GIT_GUIDE.md)。更新功能或版本时，请同步维护中英文 README。推送到 `main` 会运行自动检查。推送与版本号一致的标签会自动构建并发布三个插件文件。
 
 ## 参考与致谢
 

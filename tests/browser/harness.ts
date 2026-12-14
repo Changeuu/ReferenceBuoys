@@ -1,7 +1,7 @@
 import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView, keymap, ViewPlugin, Decoration } from '@codemirror/view';
 import { history, undo, redo } from '@codemirror/commands';
-import { MarkdownRenderer, MarkdownView, Platform, Setting, TFile, TFolder, editorInfoField, editorLivePreviewField, renderMath, finishRenderMath } from './obsidian-stub';
+import { MarkdownRenderer, MarkdownView, Platform, Setting, TFile, TFolder, requireApiVersion, editorInfoField, editorLivePreviewField, renderMath, finishRenderMath } from './obsidian-stub';
 import ReferenceBuoysPlugin from '../../src/main';
 import { ReferenceSuggest } from '../../src/suggest';
 import { renderConversionSettings } from '../../src/ui/conversion-settings';
@@ -76,7 +76,7 @@ async function boot() {
     loadLocalStorage: (key: string) => JSON.parse(localStorage.getItem('lab-vault:' + key) ?? 'null'),
     saveLocalStorage: (key: string, data: unknown) => data === null
       ? localStorage.removeItem('lab-vault:' + key) : localStorage.setItem('lab-vault:' + key, JSON.stringify(data)),
-    vault: { on, getAbstractFileByPath: (path: string) => files.get(path)?.file ?? folders.get(path),
+    vault: { on, getName: () => 'test-vault', getAbstractFileByPath: (path: string) => files.get(path)?.file ?? folders.get(path),
       cachedRead: async (file: TFile) => file.path === view.file.path ? cm.state.doc.toString() : files.get(file.path)?.source },
     metadataCache: { getFirstLinkpathDest: (linkpath: string, sourcePath: string) => {
       const target = linkpath.replace(/\.md$/, '') + '.md';
@@ -106,6 +106,10 @@ async function boot() {
         leaves.push(created); return created;
       }, onLayoutReady: (fn: any) => setTimeout(fn, 0) }
   };
+  if (!requireApiVersion('1.8.7')) {
+    delete app.loadLocalStorage;
+    delete app.saveLocalStorage;
+  }
   const plugin = new ReferenceBuoysPlugin(app, { id: 'reference-buoys' } as any);
   await plugin.onload();
   (window as any).__info = view;
@@ -179,14 +183,19 @@ async function boot() {
     showSettings: (api: 'legacy' | 'declarative' = 'legacy') => {
       const tab = new ReferenceSettingsTab(app, plugin);
       tab.containerEl = document.body.createDiv({ cls: 'test-modal' });
+      const render = () => {
+        tab.containerEl.empty();
+        const definitions = tab.getSettingDefinitions();
+        for (const definition of definitions) {
+          const row = new Setting(tab.containerEl).setName(definition.name);
+          if (definition.desc) row.setDesc(definition.desc.toString());
+          definition.render(row);
+        }
+        return definitions.map(({ name, aliases }) => ({ name, aliases }));
+      };
+      if (requireApiVersion('1.13.0')) tab.update = render;
       if (api === 'legacy') { tab.display(); return; }
-      const definitions = tab.getSettingDefinitions();
-      for (const definition of definitions) {
-        const row = new Setting(tab.containerEl).setName(definition.name);
-        if (definition.desc) row.setDesc(definition.desc.toString());
-        definition.render(row);
-      }
-      return definitions.map(({ name, aliases }) => ({ name, aliases }));
+      return render();
     },
     setReadOnly: (value: boolean) => cm.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(value)) }),
     undo: () => undo(cm), redo: () => redo(cm),

@@ -49,7 +49,7 @@ class PageComponent extends Component {
  * Source offsets, rather than a giant DOM or estimated spacers, connect pages. */
 export class ContextReader {
   private readonly abort = new AbortController();
-  private readonly win: Window & typeof globalThis;
+  private readonly win: NonNullable<Document['defaultView']>;
   private readonly targetPage: Page;
   private readonly parent: HTMLElement | null;
   private readonly originalTabIndex: string | null;
