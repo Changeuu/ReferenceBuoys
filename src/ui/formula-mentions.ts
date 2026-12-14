@@ -3,6 +3,7 @@ import { queryFormulaMentions, type FormulaMention, type FormulaMentionScope,
 export type { FormulaMention, FormulaMentionTarget } from '../core/formula-mentions';
 import { t } from '../i18n';
 import { iconButton } from './dom';
+import { MentionRenderer } from './mention-renderer';
 
 export interface FormulaMentionsHost extends FormulaMentionSource {
   /** Return false when the original token/definition no longer matches. */
@@ -16,6 +17,7 @@ export interface FormulaMentionsOptions { sourcePath?: string }
 export class FormulaMentions {
   private readonly abort = new AbortController();
   private rows = new AbortController();
+  private renderer?: MentionRenderer;
   private request?: AbortController;
   private generation = 0;
   private disposed = false;
@@ -65,6 +67,7 @@ export class FormulaMentions {
   private async load(scope: FormulaMentionScope): Promise<void> {
     if (this.disposed) return;
     this.scope = scope; this.request?.abort(); this.rows.abort(); this.rows = new AbortController();
+    this.renderer?.destroy(); this.renderer = undefined;
     const request = new AbortController(); this.request = request;
     const generation = ++this.generation;
     for (const [value, button] of this.scopeButtons) button.setAttribute('aria-pressed', String(value === scope));
@@ -82,6 +85,7 @@ export class FormulaMentions {
       if (result.unreadablePaths.length) messages.push(t('部分笔记暂时无法读取，可稍后刷新。', 'Some notes are unavailable. Refresh later.'));
       if (!result.mentions.length) messages.push(scope === 'folder' ? t('同文件夹内暂无引用。', 'No citations in this folder.') : t('本篇及来源笔记暂无引用。', 'No citations in the target or source note.'));
       this.status.textContent = messages.join(' ');
+      this.renderer = new MentionRenderer(this.container);
       for (const mention of result.mentions) this.addMention(mention, generation);
     } catch {
       if (!this.disposed && generation === this.generation && !request.signal.aborted) this.status.textContent = t('引用处加载失败，请重试。', 'Unable to load citations. Please try again.');
@@ -95,10 +99,7 @@ export class FormulaMentions {
     const button = this.button(item, ''); button.className = 'reflo-formula-mention';
     button.dataset.path = mention.path; button.dataset.from = String(mention.from); button.dataset.to = String(mention.to);
     const name = mention.path.split('/').at(-1)!.replace(/\.md$/i, '');
-    const location = t(`${name} · 第 ${mention.line + 1} 行`, `${name} · Line ${mention.line + 1}`);
-    button.createSpan({ cls: 'reflo-formula-mention-location', text: location });
-    button.createSpan({ cls: 'reflo-formula-mention-excerpt', text: mention.excerpt });
-    button.setAttribute('aria-label', `${location} · ${mention.excerpt}`);
+    this.renderer!.render(button, name, mention);
     button.addEventListener('click', () => { void this.followMention(mention, generation, false); }, { signal: this.rows.signal });
     const jump = iconButton(item, 'arrow-up-right', t('跳到引用处', 'Jump to citation'), () => {
       if (!this.rows.signal.aborted) void this.followMention(mention, generation, true);
@@ -123,6 +124,7 @@ export class FormulaMentions {
   destroy(): void {
     if (this.disposed) return;
     this.disposed = true; this.generation++; this.request?.abort(); this.rows.abort(); this.abort.abort();
+    this.renderer?.destroy(); this.renderer = undefined;
     this.container.replaceChildren(); this.container.classList.remove('reflo-formula-mentions');
     this.container.removeAttribute('aria-busy'); this.container.hidden = true;
   }

@@ -73,6 +73,9 @@ async function boot() {
   const leaves: any[] = [leaf];
   let activeLeaf = leaf;
   const app: any = {
+    loadLocalStorage: (key: string) => JSON.parse(localStorage.getItem('lab-vault:' + key) ?? 'null'),
+    saveLocalStorage: (key: string, data: unknown) => data === null
+      ? localStorage.removeItem('lab-vault:' + key) : localStorage.setItem('lab-vault:' + key, JSON.stringify(data)),
     vault: { on, getAbstractFileByPath: (path: string) => files.get(path)?.file ?? folders.get(path),
       cachedRead: async (file: TFile) => file.path === view.file.path ? cm.state.doc.toString() : files.get(file.path)?.source },
     metadataCache: { getFirstLinkpathDest: (linkpath: string, sourcePath: string) => {

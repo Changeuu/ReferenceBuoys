@@ -7,6 +7,7 @@ import { firstEndingAfter } from './core/context';
 import { currentLanguage, t } from './i18n';
 import type ReferenceBuoysPlugin from './main';
 import { dragConversionExtension } from './drag-conversion';
+import { bookmarkLayoutChanged } from './ui/reading-bookmark';
 import { createDetachedEl } from './ui/document-dom';
 
 export const indexField = StateField.define<DocumentIndex>({
@@ -97,6 +98,7 @@ export function editorExtensions(host: ReferenceBuoysPlugin): Extension[] {
       }
       if (update.docChanged) host.editorChanged(update);
       else host.observeEditor(update.view);
+      if (update.viewportChanged || update.geometryChanged) bookmarkLayoutChanged(update.view);
       host.renames?.update(update);
     }
     destroy(): void { host.renames?.forget(this.view); host.forgetEditor(this.view); }

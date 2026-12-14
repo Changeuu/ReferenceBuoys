@@ -6,6 +6,7 @@ import type { NavigationTarget, PreviewReference } from '../core/headings';
 import { ContextReader, isPanSurface, type ReaderPosition } from './context-reader';
 import { t } from '../i18n';
 import { previewCopyText } from './preview-copy';
+import { passageAt } from './reading-position';
 import { bindPreviewSource, previewLink, previewSource, renderPreviewMarkdown } from './preview-source';
 import { focusMath } from '../core/math-preview';
 import { numberedReferencePath } from '../folder-references';
@@ -40,13 +41,19 @@ interface Location {
 }
 interface Bookmark extends Location {
   title: string;
+  height?: string;
+  width?: string;
+  maxHeight?: string;
   chosen?: boolean;
   left?: number;
   top?: number;
   reader?: ReaderPosition;
   mentions?: { scope: FormulaMentionScope; top: number };
 }
+interface NestedHover { parent: Preview; element: HTMLElement; timer?: number }
 interface Preview extends Location {
+  parent?: Preview;
+  child?: Preview;
   el: HTMLElement;
   sourceElement: HTMLElement;
   body: HTMLElement;
@@ -58,6 +65,7 @@ interface Preview extends Location {
   readerPath?: string;
   contextIndex?: DocumentIndex;
   bodyReady: boolean;
+  stale?: boolean;
   component: Component;
   pendingComponent?: PreviewRenderComponent;
   deferredRefresh?: boolean;
@@ -83,9 +91,27 @@ interface Preview extends Location {
   layout?: MobilePreviewLayout;
 }
 
+interface SavedView {
+  owner: Preview;
+  holder: HTMLElement;
+  body: HTMLElement;
+  context: HTMLElement;
+  component: Component;
+  target: NavigationTarget;
+  reader?: ContextReader;
+  contextIndex?: DocumentIndex;
+  panel: HTMLElement | null;
+  mentions?: FormulaMentions;
+  location: string;
+  signature: string;
+  top: number;
+  left: number;
+}
+
 export class PreviewManager {
   private cards = new Set<Preview>();
   private transient?: Preview;
+  private nested?: NestedHover;
   private selecting?: Preview;
   private openTimer?: number;
   private closeTimer?: number;
@@ -98,6 +124,7 @@ export class PreviewManager {
   queue(element: HTMLElement, ref: PreviewReference, origin: ReferenceOrigin): void {
     if (this.host.isMobile || this.selecting) return;
     this.openGeneration++;
+    this.cancelNested();
     this.cancelOpen();
     this.cancelClose();
     if (this.transient?.key === ref.key && this.sameSource(this.transient, ref, origin)) {
@@ -126,12 +153,98 @@ export class PreviewManager {
   private scheduleClose(): void {
     this.cancelClose();
     this.closeTimer = window.setTimeout(() => {
-      const card = this.transient;
-      if (card && (this.selecting === card || card.el.matches(':hover') || card.el.contains(card.el.ownerDocument.activeElement))) return;
-      this.closeTransient();
-    }, 280);
+      this.closeTimer = undefined;
+      // A child is a sibling in the DOM. Keep its ancestors while crossing
+      // the gap, reading, selecting text or using the keyboard in any layer.
+      for (const root of this.cards) {
+        if (root.parent || (root.pinned && !root.child)) continue;
+        let card: Preview | undefined = root;
+        while (card.child) card = card.child;
+        while (card && !card.pinned) {
+          if (this.selecting === card || card.el.matches(':hover') ||
+              card.el.contains(card.el.ownerDocument.activeElement) ||
+              (card.parent && card.sourceElement.matches(':hover'))) break;
+          const parent: Preview | undefined = card.parent;
+          this.close(card);
+          card = parent;
+        }
+      }
+    }, this.hasChildren() ? 460 : 280);
   }
-  closeTransient(): void { this.openGeneration++; this.cancelOpen(); this.cancelClose(); if (this.transient) this.close(this.transient); }
+  private hasChildren(): boolean { return [...this.cards].some(c => c.parent); }
+
+  closeTransient(): void {
+    this.openGeneration++; this.cancelOpen(); this.cancelClose(); this.cancelNested();
+    if (this.transient) this.close(this.transient);
+    for (const c of this.cards) if (c.child) this.close(c.child);
+  }
+
+  /** Dwell starts on an actual mouse move. Layout, lazy rendering and a
+   * stationary pointer over a scrolling page must never grow a new chain. */
+  private enableNested(card: Preview): void {
+    const { el } = card, signal = card.abort.signal;
+    el.addEventListener('pointermove', event => {
+      if (event.pointerType !== 'mouse' || event.buttons || this.selecting || card.mentions) return;
+      const link = isDOMElement(event.target) ? event.target.closest<HTMLElement>('.reflo-preview-link') : null;
+      if (!link || this.nested?.element === link || card.child?.sourceElement === link || !card.bodyReady) return;
+      const ref = previewLink(link);
+      if (!ref || this.hasSelection(card)) return;
+      this.cancelNested();
+      const pending: NestedHover = { parent: card, element: link };
+      this.nested = pending;
+      pending.timer = window.setTimeout(() => {
+        if (this.nested !== pending) return;
+        if (!this.canPreview(pending)) { this.cancelNested(); return; }
+        void this.open(link, ref, card.origin, false, undefined, pending)
+          .finally(() => { if (this.nested === pending) this.cancelNested(); });
+      }, Math.max(650, this.host.settings.hoverDelay + 300));
+    }, { signal });
+    el.addEventListener('pointerout', event => {
+      if (this.nested?.parent === card && event.target === this.nested.element) this.cancelNested();
+      if (card.child && event.target === card.child.sourceElement) this.scheduleClose();
+    }, { signal });
+    const clear = () => this.clearChildren(card);
+    el.addEventListener('pointerdown', clear, { signal, capture: true });
+    el.addEventListener('wheel', clear, { signal, passive: true });
+    el.addEventListener('scroll', event => {
+      if (event.target === card.context || event.target === card.body) clear();
+    }, { signal, capture: true });
+  }
+
+  private canPreview(pending: NestedHover): boolean {
+    const { element, parent } = pending;
+    return this.nested === pending && this.cards.has(parent) && !parent.mobile && !parent.mentions &&
+      parent.el.contains(element) && element.matches(':hover') && !this.hasSelection(parent);
+  }
+
+  private cancelNested(): void {
+    if (this.nested?.timer !== undefined) window.clearTimeout(this.nested.timer);
+    this.nested = undefined;
+  }
+
+  private clearChildren(card: Preview): void {
+    if (this.nested?.parent === card) this.cancelNested();
+    if (card.child) this.close(card.child);
+  }
+
+  private detach(card: Preview): void {
+    if (!card.parent) return;
+    card.parent.child = undefined;
+    card.parent = undefined;
+    card.sourceElement.classList.remove('reflo-nested-source');
+    card.el.classList.remove('reflo-nested-preview');
+  }
+
+  /** Escape steps out one level even if focus never left the editor. */
+  escape(): void {
+    if (this.nested) { this.cancelNested(); return; }
+    const child = [...this.cards].reverse().find(c => c.parent && !c.child);
+    if (child) {
+      const focus = child.el.contains(child.el.ownerDocument.activeElement);
+      this.close(child);
+      if (focus) child.sourceElement.focus({ preventScroll: true });
+    } else this.closeTransient();
+  }
 
   resetMobilePreviews(): void {
     this.openGeneration++; this.cancelOpen(); this.cancelClose();
@@ -148,10 +261,12 @@ export class PreviewManager {
   }
 
   async open(element: HTMLElement, ref: PreviewReference, origin: ReferenceOrigin, focusPreview = false,
-    reverse?: { target: Target; path: string }): Promise<void> {
-    const generation = ++this.openGeneration;
-    const path = reverse?.path ?? this.targetPath(ref, origin);
-    const sourcePath = reverse?.path ?? origin.path;
+    reverse?: { target: Target; path: string }, nested?: NestedHover): Promise<void> {
+    const generation = nested ? this.openGeneration : ++this.openGeneration;
+    const sourcePath = nested?.parent.path ?? reverse?.path ?? origin.path;
+    const path = reverse?.path ?? this.targetPath(ref, { path: sourcePath });
+    const valid = () => !this.disposed && element.isConnected && generation === this.openGeneration
+      && (!nested || this.canPreview(nested));
     // A delayed lookup must not open a card after the reader moves on.
     try {
       if (ref.kind === 'heading') {
@@ -160,12 +275,12 @@ export class PreviewManager {
       }
       else await this.host.referenceTargets(sourcePath, ref.key, ref.noteName);
     } catch {
-      if (!this.disposed && generation === this.openGeneration && element.isConnected) {
+      if (valid()) {
         new Notice(t('暂时无法读取目标笔记，请重试。', 'Could not read the target note. Please try again.'));
       }
       return;
     }
-    if (this.disposed || generation !== this.openGeneration || !element.isConnected) return;
+    if (!valid()) return;
     const mobile = this.host.isMobile;
     const pen = mobile && this.host.settings.penReadingMode;
     if (!reverse && mobile && this.transient?.key === ref.key && this.sameSource(this.transient, ref, origin)) {
@@ -175,7 +290,10 @@ export class PreviewManager {
       return;
     }
     const anchor = element.getBoundingClientRect();
-    this.closeTransient();
+    if (nested) {
+      if (nested.parent.child) this.close(nested.parent.child);
+      this.cancelClose();
+    } else this.closeTransient();
     const doc = element.ownerDocument;
     const el = doc.body.createDiv({ cls: `reflo-preview${mobile ? ' reflo-mobile-preview' : ''}${pen ? ' reflo-pen-preview' : ''}`, attr: { role: 'dialog' } });
     if (!mobile) el.setCssStyles({ width: `${this.host.settings.previewWidth}px` });
@@ -200,12 +318,19 @@ export class PreviewManager {
     const pinButton = mobile
       ? iconButton(controls, 'maximize-2', t('放大预览', 'Expand preview'), () => card.layout?.toggleExpanded())
       : iconButton(controls, 'pin', t('固定此预览，留在旁边对照', 'Pin this preview for comparison'), () => this.pin(card));
-    const jump = () => {
+    const jump = (event: MouseEvent) => {
       if (card.target) {
         const target = card.target.kind === 'heading' && card.target.exact && card.headingFrom !== undefined
           ? { ...card.target, from: card.headingFrom } : card.target;
-        void this.host.jump(card.hit ? { kind: 'mention', mention: card.hit } : target, this.host.originForPreview(card.origin), card.path);
-        if (!card.pinned) this.close(card);
+        // Measure on demand. Horizontal panning, the citations list and the
+        // reader's initial automatic centering never change the destination.
+        const passage = card.mentions || (!mobile && event.shiftKey) ? undefined : card.reader ? card.reader.passage()
+          : card.body.scrollTop >= 12 && target.math === undefined
+            ? passageAt(card.body, target.markdown, target.from,
+              card.body.getBoundingClientRect().top + card.body.clientHeight / 2) : undefined;
+        void this.host.jump(passage ?? (card.hit ? { kind: 'mention', mention: card.hit } : target),
+          this.host.originForPreview(card.origin), card.path);
+        if (!card.pinned) this.closeBranch(card);
       }
     };
     const jumpButton = iconButton(controls, 'arrow-up-right', t('跳到原文并留下返回浮标', 'Jump to source and leave a return buoy'), jump);
@@ -215,10 +340,8 @@ export class PreviewManager {
     });
     if (mobile) closeButton.addClass('reflo-mobile-close');
     const body = el.createDiv({ cls: 'reflo-preview-body markdown-rendered' });
-    const context = el.createDiv({ cls: 'reflo-preview-context markdown-rendered' });
-    context.hidden = true;
-    context.setAttribute('role', 'region');
-    context.setAttribute('aria-label', t('原文上下文', 'Source context'));
+    const context = this.createContext(doc);
+    el.appendChild(context);
     const footer = el.createDiv({ cls: 'reflo-preview-footer' });
     const mentionsButton = footer.createEl('button', { text: t('引用处', 'Citations'), cls: 'reflo-text-button reflo-mentions-toggle',
       attr: { type: 'button', 'aria-expanded': 'false' } });
@@ -246,7 +369,14 @@ export class PreviewManager {
       mobile, pen };
     if (reverse) card.el.dataset.chosen = 'true';
     updateContextButton();
-    this.cards.add(card); this.transient = card;
+    this.cards.add(card);
+    if (nested) {
+      card.parent = nested.parent;
+      nested.parent.child = card;
+      element.classList.add('reflo-nested-source');
+      el.classList.add('reflo-nested-preview');
+      this.cancelNested();
+    } else this.transient = card;
     this.enableHistory(card);
     doc.addEventListener('selectionchange', () => this.resumeRefresh(card), { signal });
     attachFormulaReferenceCopy(el, { app: this.host.app, sourcePath: () => card.path, destinationPath: () => {
@@ -262,20 +392,25 @@ export class PreviewManager {
       updateContextButton();
       void this.render(card);
     }, { signal });
-    el.addEventListener('pointerenter', () => this.cancelClose(), { signal });
-    el.addEventListener('pointerleave', () => { if (!mobile && !card.pinned) this.scheduleClose(); }, { signal });
+    el.addEventListener('pointerenter', () => {
+      this.cancelClose();
+      if (card.child) this.scheduleClose();
+    }, { signal });
+    el.addEventListener('pointerleave', () => { if (!mobile && (!card.pinned || card.child)) this.scheduleClose(); }, { signal });
     el.addEventListener('focusin', () => this.cancelClose(), { signal });
     el.addEventListener('keydown', event => {
       if (event.key === 'Escape') {
         event.stopPropagation();
         if (mobile) this.close(card);
+        else if (this.nested || this.hasChildren()) this.escape();
         else if (this.transient && this.transient !== card) this.closeTransient();
-        else { this.close(card); element.focus(); }
+        else { this.close(card); card.sourceElement.focus(); }
       }
     }, { signal });
     el.addEventListener('pointerdown', () => { el.setCssStyles({ zIndex: String(++this.z) }); }, { signal });
     if (mobile) this.enableMobile(card, header);
     else {
+      this.enableNested(card);
       this.enableTextSelection(card);
       this.enableDrag(card, header);
     }
@@ -288,6 +423,14 @@ export class PreviewManager {
       this.position(card, anchor, outlinePane);
       if (focusPreview) card.el.focus({ preventScroll: true });
     }
+  }
+
+  private createContext(doc: Document): HTMLElement {
+    const context = createDetachedEl(doc, 'div', { cls: 'reflo-preview-context markdown-rendered' });
+    context.hidden = true;
+    context.setAttribute('role', 'region');
+    context.setAttribute('aria-label', t('原文上下文', 'Source context'));
+    return context;
   }
 
   private enableHistory(card: Preview): void {
@@ -322,6 +465,9 @@ export class PreviewManager {
       heading: card.heading, headingFrom: card.headingFrom, targetFrom: card.targetFrom,
       chosen: card.el.dataset.chosen === 'true', title: card.nameEl.textContent ?? '',
       hit: card.hit, contextOpen: card.contextOpen, top: card.body.scrollTop, left: card.body.scrollLeft,
+      height: card.el.style.getPropertyValue('--reflo-reading-height'),
+      width: card.el.style.getPropertyValue('--reflo-context-width'),
+      maxHeight: card.el.style.maxHeight,
       reader: card.reader?.bookmark(), mentions: card.mentions
         ? { scope: card.mentions.currentScope, top: card.mentions.scrollTop } : undefined
     };
@@ -330,43 +476,136 @@ export class PreviewManager {
   private travel(card: Preview, forward: boolean): void {
     const step = (forward ? card.future : card.past).pop();
     if (!step) return;
-    (forward ? card.past : card.future).push(this.snapshot(card));
-    this.displayStep(card, step);
+    const leaving = this.snapshot(card);
+    (forward ? card.past : card.future).push(leaving);
+    this.displayStep(card, step, leaving);
   }
 
   private visit(card: Preview, step: Bookmark): void {
-    card.past.push(this.snapshot(card));
+    const leaving = this.snapshot(card);
+    card.past.push(leaving);
+    for (const frame of card.future) this.evict(frame);
     card.future.length = 0;
-    this.displayStep(card, step);
+    this.displayStep(card, step, leaving);
   }
 
-  private displayStep(card: Preview, step: Bookmark): void {
-    // The clicked line may vanish as a shorter destination replaces it. Keep
-    // focus in the dialog so a pointerleave cannot dismiss this explicit visit.
+  // A bookmark is always available, even when its live view has been evicted.
+  // Keep only a few recently visited views across *all* comparison windows.
+  private readonly recent = new Map<Bookmark, SavedView>();
+
+  private evict(step: Bookmark): void {
+    const view = this.recent.get(step);
+    if (!view) return;
+    this.recent.delete(step);
+    view.mentions?.destroy();
+    view.reader?.destroy();
+    view.component.unload();
+  }
+
+  invalidateHistory(path?: string): void {
+    const affected = (entry: Location, list: boolean) => !path || entry.path === path ||
+      entry.hit?.targetPath === path || (list && path.slice(0, path.lastIndexOf('/') + 1) ===
+        entry.path.slice(0, entry.path.lastIndexOf('/') + 1));
+    for (const [step, view] of this.recent) {
+      if (affected(step, Boolean(view.mentions))) this.evict(step);
+    }
+    for (const card of this.cards) {
+      if (affected(card, Boolean(card.mentions))) card.stale = true;
+    }
+  }
+
+  private park(card: Preview, step: Bookmark): boolean {
+    if (card.restoring || card.stale || !card.target || !card.bodyReady || card.pendingComponent ||
+        card.deferredRefresh || card.contextOpen !== Boolean(card.reader)) return false;
+    const panel = card.el.querySelector<HTMLElement>(':scope > .reflo-mentions-panel');
+    if (card.mentions && (!panel || panel.getAttribute('aria-busy') === 'true')) return false;
+    if (card.reader && !card.reader.park()) return false;
+    const holder = createDetachedEl(card.el.ownerDocument, 'div');
+    const saved: SavedView = {
+      owner: card, holder, body: card.body, context: card.context, component: card.component,
+      target: card.target, reader: card.reader, contextIndex: card.contextIndex,
+      panel, mentions: card.mentions, location: card.locationEl.textContent ?? '',
+      signature: card.contentSignature, top: card.context.scrollTop, left: card.context.scrollLeft
+    };
+    // In reading mode the target belongs to a page, even when it has scrolled
+    // out of the seven-page window. Moving it separately would corrupt the page.
+    if (!card.reader) holder.appendChild(card.body);
+    holder.appendChild(card.context);
+    if (panel) holder.appendChild(panel);
+    this.recent.set(step, saved);
+    const siblings = [...this.recent].filter(([, v]) => v.owner === card);
+    if (siblings.length > (card.mobile ? 2 : 4)) this.evict(siblings[0][0]);
+    if (this.recent.size > (card.mobile ? 3 : 8)) this.evict(this.recent.keys().next().value!);
+    return true;
+  }
+
+  private restoreView(card: Preview, step: Bookmark, saved: SavedView): void {
+    card.body = saved.body; card.context = saved.context; card.component = saved.component;
+    card.reader = saved.reader; card.readerPath = saved.reader ? step.path : undefined;
+    card.contextIndex = saved.contextIndex; card.contentSignature = saved.signature;
+    card.bodyReady = true; card.target = saved.target; card.stale = false;
+    card.locationEl.textContent = saved.location;
+    card.jumpButton.disabled = false; card.contextButton.hidden = false;
+    const footer = card.contextButton.parentElement!;
+    footer.hidden = false;
+    if (card.mentionsButton) card.mentionsButton.hidden = !!card.hit || card.heading;
+    card.mentions = saved.mentions;
+    this.setMentionsMode(card, Boolean(saved.mentions));
+    card.el.classList.toggle('has-context', step.contextOpen);
+    if (card.mobile) card.el.classList.toggle('is-formula', saved.target.math !== undefined);
+    footer.before(...Array.from(saved.holder.children));
+    card.layout?.position();
+    if (card.reader) card.reader.resume(saved.top, saved.left);
+    else {
+      card.body.scrollTop = step.top ?? 0;
+      card.body.scrollLeft = step.left ?? 0;
+    }
+    if (saved.panel) saved.panel.scrollTop = step.mentions?.top ?? 0;
+  }
+
+  private displayStep(card: Preview, step: Bookmark, leaving: Bookmark): void {
+    this.clearChildren(card);
     if (!card.mobile && !card.pinned) card.el.focus({ preventScroll: true });
-    this.closeMentions(card);
-    card.reader?.destroy(); card.reader = undefined; card.readerPath = undefined;
-    card.pendingComponent?.unload(); card.pendingComponent = undefined;
-    card.component.unload();
+    // Take the destination out of the eviction queue before parking this view.
+    const cached = this.recent.get(step);
+    this.recent.delete(step);
+    card.request++; card.revision++;
+    if (!this.park(card, leaving)) {
+      card.pendingComponent?.unload(); card.pendingComponent = undefined;
+      this.closeMentions(card);
+      card.reader?.destroy();
+      card.component.unload();
+      card.body.remove(); card.context.remove();
+    }
+    card.reader = undefined; card.readerPath = undefined; card.mentions = undefined;
     card.bodyReady = false; card.target = undefined; card.contextIndex = undefined;
-    card.contentSignature = ''; card.deferredRefresh = false; card.revision++;
-    card.jumpButton.disabled = true;
-    card.contextButton.hidden = true;
-    if (card.mentionsButton) card.mentionsButton.hidden = true;
-    const nextBody = createDetachedEl(card.el.ownerDocument, 'div', { cls: card.body.className });
-    card.body.replaceWith(nextBody); card.body = nextBody;
-    card.context.hidden = true;
+    card.contentSignature = ''; card.deferredRefresh = false; card.restoring = undefined;
     card.path = step.path; card.sourcePath = step.sourcePath; card.key = step.key;
     card.heading = step.heading; card.noteName = step.noteName; card.headingFrom = step.headingFrom;
     card.targetFrom = step.targetFrom; card.hit = step.hit;
     card.contextOpen = step.contextOpen; card.updateContextButton();
-    card.nameEl.textContent = step.title; card.locationEl.textContent = step.path.replace(/\.md$/i, '');
+    card.nameEl.textContent = step.title;
     if (step.chosen) card.el.dataset.chosen = 'true';
     else delete card.el.dataset.chosen;
     card.back.parentElement!.hidden = false;
     card.back.disabled = !card.past.length; card.forward.disabled = !card.future.length;
-    card.restoring = step;
     this.cancelClose();
+    if (step.height) card.el.setCssProps({ '--reflo-reading-height': step.height });
+    if (step.width) card.el.setCssProps({ '--reflo-context-width': step.width });
+    if (!card.mobile && step.maxHeight) card.el.setCssStyles({ maxHeight: step.maxHeight });
+    if (cached) {
+      this.restoreView(card, step, cached);
+      return;
+    }
+    this.setMentionsMode(card, false);
+    card.jumpButton.disabled = true; card.contextButton.hidden = true;
+    if (card.mentionsButton) card.mentionsButton.hidden = true;
+    card.body = createDetachedEl(card.el.ownerDocument, 'div', { cls: 'reflo-preview-body markdown-rendered' });
+    card.context = this.createContext(card.el.ownerDocument);
+    card.contextButton.parentElement!.before(card.body, card.context);
+    card.component = new PreviewRenderComponent();
+    card.locationEl.textContent = step.path.replace(/\.md$/i, '');
+    card.restoring = step;
     void this.render(card);
   }
 
@@ -429,7 +668,7 @@ export class PreviewManager {
       selection.removeAllRanges(); selection.addRange(range);
     }, { signal });
     el.addEventListener('focusout', event => {
-      if (this.transient === card && !el.contains(event.relatedTarget as Node | null)) this.scheduleClose();
+      if (!card.pinned && !el.contains(event.relatedTarget as Node | null)) this.scheduleClose();
     }, { signal });
     let pointerId: number | undefined;
     el.addEventListener('pointerdown', event => {
@@ -448,7 +687,7 @@ export class PreviewManager {
       if (this.selecting === card) this.selecting = undefined;
       card.reader?.setSelectionGesture(false);
       this.resumeRefresh(card);
-      if (this.transient === card && !el.matches(':hover')) this.scheduleClose();
+      if (!card.pinned && !el.matches(':hover')) this.scheduleClose();
     };
     for (const type of ['pointerup', 'pointercancel']) doc.addEventListener(type, finish, { capture: true, signal });
     doc.defaultView?.addEventListener('blur', finish, { signal });
@@ -473,6 +712,38 @@ export class PreviewManager {
     const width = Math.min(rect.width, win.innerWidth - 24);
     card.el.setCssStyles({ maxWidth: `${win.innerWidth - 24}px` });
     card.el.setCssStyles({ maxHeight: `${win.innerHeight - 32}px` });
+    if (card.parent) {
+      const parent = card.parent.el.getBoundingClientRect();
+      const gap = 8;
+      const right = win.innerWidth - parent.right - gap - 12;
+      const left = parent.left - gap - 12;
+      // Continue along the same side where possible. If the row is full,
+      // start a staggered row above/below the link, keeping it accessible.
+      const prior = card.parent.parent?.el.getBoundingClientRect();
+      const preferLeft = prior && prior.left > parent.left;
+      const side = !preferLeft && right >= width ? 1 : (!prior || preferLeft) && left >= width ? -1 : 0;
+      let x: number, y: number;
+      if (side) {
+        x = side === 1 ? parent.right + gap : parent.left - width - gap;
+        y = anchor.top - 52;
+      } else {
+        const below = win.innerHeight - anchor.bottom - gap - 12;
+        const above = anchor.top - gap - 12;
+        const under = below >= rect.height || below >= above;
+        const height = Math.max(120, under ? below : above);
+        card.el.setCssStyles({ maxHeight: `${height}px` });
+        x = parent.left + (right > 34 ? 34 : -34);
+        const clearBelow = parent.bottom + gap + rect.height <= win.innerHeight - 12 && parent.bottom - anchor.bottom < 100;
+        const clearAbove = parent.top - gap - rect.height >= 12 && anchor.top - parent.top < 100;
+        y = under ? (clearBelow ? parent.bottom : anchor.bottom) + gap
+          : (clearAbove ? parent.top : anchor.top) - Math.min(rect.height, height) - gap;
+      }
+      card.el.setCssStyles({
+        left: `${clamp(x, 12, win.innerWidth - width - 12)}px`,
+        top: `${clamp(y, 12, win.innerHeight - card.el.offsetHeight - 12)}px`
+      });
+      return;
+    }
     if (outlinePane) {
       // Keep the outline visible while reading the popup, on either sidebar.
       const leftRoom = outlinePane.left, rightRoom = win.innerWidth - outlinePane.right;
@@ -584,8 +855,12 @@ export class PreviewManager {
     card.pinButton.setAttribute('aria-label', card.pinned ? t('取消固定', 'Unpin') : t('固定此预览，留在旁边对照', 'Pin this preview for comparison'));
     setIcon(card.pinButton, card.pinned ? 'pin-off' : 'pin');
     if (card.pinned) {
-      if (this.transient === card) this.transient = undefined;
-      this.cancelClose();
+      if (card.parent) {
+        this.detach(card);
+        card.sourceElement = card.el;
+        this.scheduleClose();
+      }
+      if (this.transient === card) { this.transient = undefined; this.cancelClose(); }
       this.fitPinned(card);
     } else {
       if (this.transient && this.transient !== card) this.close(this.transient);
@@ -615,6 +890,7 @@ export class PreviewManager {
 
   private async render(card: Preview): Promise<void> {
     const request = ++card.request;
+    if (!card.mentions) card.stale = false;
     await this.renderFrame(card, request);
     if (request !== card.request || !this.cards.has(card) || !card.restoring) return;
     const step = card.restoring;
@@ -683,6 +959,7 @@ export class PreviewManager {
     const current = () => revision === card.revision && request === card.request && this.cards.has(card);
     const discard = () => { component.unload(); if (card.pendingComponent === component) card.pendingComponent = undefined; };
     if (!retainReader) {
+      this.clearChildren(card);
       card.contentSignature = '';
       card.bodyReady = false;
       card.component.unload(); card.component = component;
@@ -822,6 +1099,11 @@ export class PreviewManager {
 
   private setContextSize(card: Preview, open: boolean): void {
     if (card.el.classList.contains('has-context') === open) return;
+    if (open && card.restoring?.height && card.restoring.contextOpen) {
+      card.el.classList.add('has-context');
+      card.layout?.position();
+      return;
+    }
     const win = card.el.ownerDocument.defaultView!;
     const rect = card.el.getBoundingClientRect();
     if (open) {
@@ -857,16 +1139,15 @@ export class PreviewManager {
     const panel = createDetachedEl(card.el.ownerDocument, 'div');
     panel.className = 'reflo-mentions-panel';
     card.mentionsButton.parentElement!.before(panel);
-    card.el.classList.add('has-mentions');
-    card.mentionsButton.setAttribute('aria-expanded', 'true');
-    card.mentionsButton.textContent = t('返回预览', 'Back to preview');
+    this.clearChildren(card);
+    this.setMentionsMode(card, true);
     const mentions = new FormulaMentions(panel, {
       getIndex: path => this.host.getIndex(path, false),
       siblingMarkdownPaths: path => this.host.siblingMarkdownPaths(path),
       previewMention: hit => this.previewMention(card, hit),
       followMention: async hit => {
         const success = await this.host.jump({ kind: 'mention', mention: hit }, this.host.originForPreview(card.origin), hit.path);
-        if (success && !card.pinned) this.close(card);
+        if (success && !card.pinned) this.closeBranch(card);
         return success;
       }
     }, { path: card.path, key: target.key, label: target.label, from: target.from },
@@ -887,9 +1168,13 @@ export class PreviewManager {
     if (!card.mentions) return;
     card.mentions.destroy(); card.mentions = undefined;
     card.el.querySelector(':scope > .reflo-mentions-panel')?.remove();
-    card.el.classList.remove('has-mentions');
-    card.mentionsButton!.textContent = t('引用处', 'Citations');
-    card.mentionsButton!.setAttribute('aria-expanded', 'false');
+    this.setMentionsMode(card, false);
+  }
+  private setMentionsMode(card: Preview, active: boolean): void {
+    card.el.classList.toggle('has-mentions', active);
+    if (!card.mentionsButton) return;
+    card.mentionsButton.textContent = active ? t('返回预览', 'Back to preview') : t('引用处', 'Citations');
+    card.mentionsButton.setAttribute('aria-expanded', String(active));
   }
   private sameSource(card: Preview, ref: PreviewReference, origin: ReferenceOrigin): boolean {
     if (card.hit || card.past.length || card.origin.path !== origin.path) return false;
@@ -897,6 +1182,7 @@ export class PreviewManager {
       : card.origin.path === origin.path && card.noteName === ref.noteName;
   }
   mapPositions(path: string, changes: ChangeDesc, source?: string): void {
+    this.invalidateHistory(path);
     for (const card of this.cards) {
       if (card.origin.path === path) {
         card.origin.from = changes.mapPos(card.origin.from, 1);
@@ -946,6 +1232,7 @@ export class PreviewManager {
     }
   }
   rename(from: string, to: string): void {
+    this.invalidateHistory();
     for (const card of this.cards) {
       if (card.origin.path === from) card.origin.path = to;
       const retarget = (frame: Location) => {
@@ -971,8 +1258,15 @@ export class PreviewManager {
     card.el.setCssStyles({ maxWidth: `${Math.max(300, win.innerWidth - rect.left - 12)}px` });
     card.el.setCssStyles({ maxHeight: `${Math.max(120, win.innerHeight - rect.top - 12)}px` });
   }
+  private closeBranch(card: Preview): void {
+    while (card.parent && !card.parent.pinned) card = card.parent;
+    this.close(card);
+  }
   private close(card: Preview): void {
     if (!this.cards.delete(card)) return;
+    this.clearChildren(card);
+    this.detach(card);
+    for (const [step, view] of this.recent) if (view.owner === card) this.evict(step);
     if (this.selecting === card) this.selecting = undefined;
     this.closeMentions(card);
     card.reader?.destroy(); card.reader = undefined;

@@ -149,14 +149,16 @@ export function buildGraph(
   rootPath: string,
   resolve: LinkResolver,
   exists: (path: string) => boolean,
-  matchHeading?: HeadingResolver
+  matchHeading?: HeadingResolver,
+  include?: (path: string) => boolean
 ): Graph {
+  const scoped = include ? files.filter(file => include(file.path)) : files;
   const notes = new Map<string, GraphNote>(),
     targets = new Map<GraphNote, Map<string, GraphNode[]>>();
   const edges: GraphEdge[] = [],
     issues: GraphIssue[] = [],
     unchecked = new Set<string>();
-  const byPath = new Map(files.map((file) => [file.path, file]));
+  const byPath = new Map(scoped.map((file) => [file.path, file]));
   const add = (note: GraphNote, a: Anchor, title: string): GraphNode => {
     const node: GraphNode = {
       ...a,
@@ -191,7 +193,7 @@ export function buildGraph(
     });
     used.add(source);
   };
-  for (const file of files) {
+  for (const file of scoped) {
     const title = file.path.split('/').at(-1)!.replace(/\.md$/i, '');
     const note: GraphNote = { path: file.path, title, nodes: [], sections: [], root: undefined! };
     notes.set(file.path, note);
@@ -215,11 +217,13 @@ export function buildGraph(
   }
   const joined = new Map<GraphNode, Map<GraphNode, GraphEdge>>();
   const headingCache = new Map<GraphNote, Map<string, GraphNode[]>>();
-  for (const file of files) {
+  for (const file of scoped) {
     const note = notes.get(file.path)!;
     for (const ref of file.citations) {
+      const path = graphDestination(file.path, ref, resolve);
+      // Intentionally excluded targets should not appear as failed checks.
+      if (path && include && !include(path)) continue;
       const a = section(note, ref.from),
-        path = graphDestination(file.path, ref, resolve),
         dest = path && notes.get(path);
       if (!dest) {
         if (path && exists(path)) unchecked.add(path);
@@ -279,7 +283,9 @@ export function buildGraph(
     }
   }
   // No invented edges for containment. Unused targets never occupy the overview.
-  const visible = [...notes.values()].filter((n) => n.path === rootPath || n.nodes.some((p) => used.has(p)));
+  const visible = [...notes.values()].filter((n) =>
+    (!include && n.path === rootPath) || n.nodes.some((p) => used.has(p))
+  );
   for (const n of visible) {
     n.nodes = n.nodes.filter((p) => used.has(p));
     if (!n.nodes.length) n.nodes.push(n.root);

@@ -19,7 +19,7 @@ export class ReferenceSettingsTab extends PluginSettingTab {
     const { settings, isMobile } = host;
     const rows: SettingsRow[] = [{
       name: t('引用浮标', 'Reference Buoys'),
-      desc: t('编号由你安排，阅读位置由浮标留住。所有浮标和预览窗在退出后清空。', 'Choose your own labels. Buoys and previews last until the end of this session.'),
+      desc: t('浮标书签保存在本机。返回浮标和预览窗在退出后清空。', 'Buoy bookmarks stay on this device. Return buoys and previews last until the end of this session.'),
       render: row => { row.setHeading(); }
     }, {
       name: t('界面语言', 'Language'),
@@ -82,6 +82,12 @@ export class ReferenceSettingsTab extends PluginSettingTab {
         .onChange(async value => { if (value === 'left' || value === 'right') { settings.buoySide = value; await host.saveSettings(); } })); }
     });
     rows.push({
+      name: t('显示浮标书签', 'Show buoy bookmarks'),
+      desc: t('点功能区的书签加号或执行「浮标书签」来添加。点一下放大，再点跳转，拖动改位置，长按删除。隐藏后仍可使用书签命令。',
+        'Use the bookmark icon or Buoy bookmark to add one. Tap to enlarge, then tap to jump, drag to move or hold to delete. Commands also work when hidden.'),
+      render: row => { row.addToggle(toggle => toggle.setValue(settings.showReadingBookmark)
+        .onChange(async value => { settings.showReadingBookmark = value; await host.saveSettings(); })); }
+    }, {
       name: t('清除本次阅读的浮标', 'Clear return buoys'), desc: t('清除当前打开的所有返回浮标，不修改笔记。', 'Remove all open buoys. Your notes stay unchanged.'),
       render: row => { row.addButton(button => button.setButtonText(t('清除浮标', 'Clear buoys')).onClick(() => host.clearBuoys())); }
     }, {

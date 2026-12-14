@@ -1,4 +1,4 @@
-import { ItemView, TFile, resolveSubpath, type WorkspaceLeaf, type ViewStateResult, Notice } from 'obsidian';
+import { ItemView, TFile, TFolder, resolveSubpath, type WorkspaceLeaf, type ViewStateResult, Notice } from 'obsidian';
 import type ReferenceBuoysPlugin from '../main';
 import {
   buildGraph,
@@ -9,6 +9,7 @@ import {
   type GraphNode,
   type GraphProblem
 } from '../core/graph';
+import { cleanGraphFolders, inGraphFolders, renamedGraphFolders } from '../core/graph-scope';
 import { GraphCanvas, enabled } from './graph-canvas';
 import { iconButton } from './dom';
 import { t } from '../i18n';
@@ -58,9 +59,13 @@ export class GraphWorkspace {
     p.registerEvent(p.app.vault.on('delete', () => this.changed()));
     p.registerEvent(
       p.app.vault.on('rename', (file, old) => {
-        if (this.last === old) this.last = file.path;
-        for (const v of this.views) if (v.root === old) v.follow(file.path);
-        this.changed();
+        const moved = (path: string) => path === old || path.startsWith(old + '/') ? file.path + path.slice(old.length) : path;
+        if (this.last) this.last = moved(this.last);
+        for (const v of this.views) if (v.root) v.follow(moved(v.root));
+        const { graphFolders, graphSubfolders } = this.host.settings;
+        if (file instanceof TFolder && graphFolders.some(path => moved(path) !== path)) {
+          this.setScope(renamedGraphFolders(graphFolders, old, file.path), graphSubfolders);
+        } else this.changed();
       })
     );
     p.registerEvent(
@@ -75,7 +80,7 @@ export class GraphWorkspace {
     );
   }
   async open(full: boolean, path = this.host.app.workspace.getActiveFile()?.path ?? this.last): Promise<void> {
-    if (!path?.endsWith('.md')) {
+    if (!path?.endsWith('.md') && !this.host.settings.graphFolders.length) {
       new Notice(t('请先打开一篇笔记。', 'Open a note first.'));
       return;
     }
@@ -85,7 +90,16 @@ export class GraphWorkspace {
     if (!leaf) return;
     await leaf.setViewState({ type, active: true, state: { path } });
     await ws.revealLeaf(leaf);
-    if (leaf.view instanceof GraphView) leaf.view.follow(path);
+    if (path && leaf.view instanceof GraphView) leaf.view.follow(path);
+  }
+  setScope(paths: string[], recursive: boolean, source?: GraphView): void {
+    const settings = this.host.settings;
+    const changed = settings.graphSubfolders !== recursive || JSON.stringify(paths) !== JSON.stringify(settings.graphFolders);
+    settings.graphFolders = paths;
+    settings.graphSubfolders = recursive;
+    for (const v of this.views) if (changed || v === source) v.resetScope();
+    if (changed) void this.host.saveSettings().catch(() =>
+      new Notice(t('图谱范围未能保存，本次仍可使用。', 'Could not save the scope. It will apply for this session.')));
   }
   add(v: GraphView): void {
     this.views.add(v);
@@ -136,6 +150,7 @@ export class GraphView extends ItemView {
   private status!: HTMLElement;
   private issueButton!: HTMLButtonElement;
   private scopeButton!: HTMLButtonElement;
+  private choosing = false;
   private pending?: number;
   private epoch = 0;
   private dirty = false;
@@ -183,15 +198,12 @@ export class GraphView extends ItemView {
     this.query.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') this.detail.querySelector<HTMLButtonElement>('button.reflo-graph-row')?.click();
     });
-    this.scopeButton = iconButton(bar, 'folder', t('包括同文件夹笔记', 'Include sibling notes'), () => {
-      this.folder = !this.folder;
-      this.updateScope();
-      this.changed();
-    });
+    this.scopeButton = iconButton(bar, 'folder', t('图谱范围', 'Graph scope'), () => this.showScope());
     this.updateScope();
     this.issueButton = iconButton(bar, 'circle-alert', t('待核对', 'Review references'), () => this.problems());
     iconButton(bar, 'sliders-horizontal', t('图谱显示', 'Display options'), () => this.options());
     if (!this.full) iconButton(bar, 'expand', title(true), () => void this.manager.open(true, this.root));
+    iconButton(bar, 'x', t('关闭图谱', 'Close graph'), () => this.leaf.detach()).addClass('reflo-close-graph');
     const bottom = box.createDiv({ cls: 'reflo-graph-bottom' });
     this.status = bottom.createSpan({ cls: 'reflo-graph-status' });
     iconButton(bottom, 'minus', t('缩小', 'Zoom out'), () => this.plot?.zoom(0.78));
@@ -221,19 +233,114 @@ export class GraphView extends ItemView {
     this.changed();
   }
   private updateScope() {
-    this.scopeButton.setAttribute('aria-pressed', String(this.folder));
-    this.scopeButton.toggleClass('is-enabled', this.folder);
+    const count = this.host.settings.graphFolders.length;
+    this.scopeButton.toggleClass('is-enabled', !!count || this.folder);
+    this.scopeButton.setAttribute('aria-expanded', String(this.choosing));
+    this.scopeButton.title = count
+      ? t('图谱范围 · ' + count + ' 个文件夹', 'Graph scope · ' + count + ' folders')
+      : this.folder ? t('图谱范围 · 同文件夹', 'Graph scope · Same folder') : t('图谱范围 · 本篇', 'Graph scope · Current note');
+  }
+
+  resetScope(): void {
+    if (!this.opened) return;
+    this.clearPanel();
+    this.updateScope();
+    this.graph = undefined;
+    this.previous = undefined;
+    this.plot?.clear();
+    this.status.textContent = t('正在读取…', 'Loading…');
+    this.changed();
+  }
+
+  private showScope(): void {
+    if (this.choosing) { this.clearPanel(); return; }
+    this.query.value = '';
+    this.panel(t('图谱范围', 'Graph scope'));
+    this.choosing = true;
+    this.updateScope();
+    const panel = this.detail;
+    panel.addClass('reflo-graph-scope');
+    const { graphFolders, graphSubfolders } = this.host.settings;
+    const selected = new Set(graphFolders);
+    const quick = panel.createDiv({ cls: 'reflo-scope-quick' });
+    for (const same of [false, true]) {
+      const text = same ? t('同文件夹', 'Same folder') : t('本篇', 'Current note');
+      const btn = quick.createEl('button', { type: 'button', text,
+        attr: { 'aria-pressed': String(!selected.size && this.folder === same) } });
+      btn.addEventListener('click', () => {
+        this.folder = same;
+        this.manager.setScope([], graphSubfolders, this);
+      });
+    }
+    const label = panel.createDiv({ cls: 'reflo-scope-label' });
+    label.createEl('strong', { text: t('只看指定文件夹', 'Selected folders only') });
+    const count = label.createSpan();
+    const search = panel.createEl('input', { type: 'search', cls: 'reflo-scope-search',
+      attr: { placeholder: t('搜索文件夹', 'Search folders'), 'aria-label': t('搜索文件夹', 'Search folders') } });
+    const list = panel.createDiv({ cls: 'reflo-scope-list' });
+    const footer = panel.createDiv({ cls: 'reflo-scope-footer' });
+    const child = footer.createEl('label');
+    const nested = child.createEl('input', { type: 'checkbox' });
+    nested.checked = graphSubfolders;
+    child.createSpan({ text: t('包含子文件夹', 'Include subfolders') });
+    const apply = footer.createEl('button', { type: 'button', cls: 'mod-cta', text: t('应用', 'Apply') });
+    const update = () => {
+      const quickButtons = quick.querySelectorAll('button');
+      quickButtons.forEach((btn, i) => btn.setAttribute('aria-pressed', String(!selected.size && Number(this.folder) === i)));
+      count.textContent = t('已选 ' + selected.size, selected.size + ' selected');
+      apply.disabled = selected.size === 0;
+    };
+    const folders = new Set(this.app.vault.getAllFolders(false).map(f => f.path));
+    // Keep unavailable paths visible. A transient sync deletion must never
+    // silently widen the scope or render a saved selection impossible to edit.
+    const paths = [...new Set([...selected, ...Array.from(folders).sort((a,b) => a.localeCompare(b))])];
+    const render = () => {
+      list.empty();
+      const query = search.value.trim().toLowerCase();
+      const results = paths.filter(path => path.toLowerCase().includes(query));
+      if (!results.length) list.createEl('p', { text: t('没有匹配的文件夹', 'No matching folders') });
+      let offset = 0;
+      const more = () => {
+        for (const path of results.slice(offset, offset + 80)) {
+          const row = list.createEl('label');
+          const check = row.createEl('input', { type: 'checkbox', attr: { 'aria-label': path } });
+          check.checked = selected.has(path);
+          row.createSpan({ text: path });
+          if (!folders.has(path)) row.createEl('small', { text: t('未找到', 'Unavailable') });
+          check.addEventListener('change', () => {
+            if (check.checked) selected.add(path);
+            else selected.delete(path);
+            update();
+          });
+        }
+        offset += 80;
+        if (offset < results.length) {
+          const next = list.createEl('button', { type: 'button', text: t('更多', 'More') });
+          next.addEventListener('click', () => { next.remove(); more(); });
+        }
+      };
+      more();
+      list.scrollTop = 0;
+    };
+    search.addEventListener('input', render);
+    apply.addEventListener('click', () => {
+      const paths = cleanGraphFolders([...selected]);
+      if (paths.length) this.manager.setScope(paths, nested.checked, this);
+    });
+    update();
+    render();
   }
   follow(path: string): void {
     if (path === this.root) return;
     this.root = path;
-    this.changed();
+    if (!this.host.settings.graphFolders.length) this.changed();
   }
   redraw() {
     this.plot?.draw();
   }
   changed(path?: string): void {
     if (!this.opened) return;
+    if (path && !inGraphFolders(path, this.host.settings.graphFolders, this.host.settings.graphSubfolders)) return;
     if (path && path !== this.root && !this.files.has(path) && this.graph && !this.graph.unchecked.has(path)) return;
     // Keep the path in scope while a previous read is pending so a second edit also cancels it.
     if (path) this.files.set(path, undefined);
@@ -259,23 +366,41 @@ export class GraphView extends ItemView {
     )
       return;
     this.dirty = false;
-    void this.reload(this.epoch).catch((e) => {
-      if (this.opened) this.status.textContent = t('加载失败，请刷新', 'Could not load. Refresh to retry.');
+    const epoch = this.epoch;
+    void this.reload(epoch).catch((e) => {
+      if (this.opened && epoch === this.epoch) this.status.textContent = t('加载失败，请刷新', 'Could not load. Refresh to retry.');
       console.error('Reference Buoys: graph', e);
     });
   }
   private async reload(epoch: number): Promise<void> {
-    const root = this.root,
-      host = this.host;
-    if (!root) {
+    const host = this.host;
+    const { graphFolders, graphSubfolders } = host.settings;
+    const include = graphFolders.length ? (path: string) => inGraphFolders(path, graphFolders, graphSubfolders) : undefined;
+    const root = include ? '' : this.root ?? '';
+    if (!root && !include) {
       this.status.textContent = t('请先打开一篇笔记', 'Open a note first');
       return;
     }
     const current = () => this.opened && this.epoch === epoch;
     const resolve = (link: string, path: string) => host.headingPath(link, path);
     const exists = (path: string) => host.app.vault.getAbstractFileByPath(path) instanceof TFile;
-    const pending = new Set([root]);
-    if (this.folder) for (const path of host.siblingMarkdownPaths(root)) pending.add(path);
+    const pending = new Set<string>();
+    if (include) {
+      const seen = new Set<string>();
+      const todo = graphFolders.map(path => host.app.vault.getFolderByPath(path));
+      while (todo.length) {
+        const directory = todo.pop();
+        if (!directory || seen.has(directory.path)) continue;
+        seen.add(directory.path);
+        for (const item of directory.children) {
+          if (item instanceof TFolder && graphSubfolders) todo.push(item);
+          if (item instanceof TFile && item.extension.toLowerCase() === 'md' && include(item.path)) pending.add(item.path);
+        }
+      }
+    } else {
+      pending.add(root);
+      if (this.folder) for (const path of host.siblingMarkdownPaths(root)) pending.add(path);
+    }
     const found = new Map<string, GraphFile>(),
       missed = new Set<string>();
     const win = this.rootEl.ownerDocument.defaultView!;
@@ -305,48 +430,57 @@ export class GraphView extends ItemView {
     };
     await read(pending);
     if (!current()) return;
-    const direct = new Set<string>();
-    for (const f of found.values())
-      for (const ref of f.citations) {
-        const p = graphDestination(f.path, ref, resolve);
-        if (p && !pending.has(p)) direct.add(p);
-      }
-    // Follow only direct destinations of the requested scope. Never recurse through the vault.
-    await read(direct);
+    if (!include) {
+      const direct = new Set<string>();
+      for (const f of found.values())
+        for (const ref of f.citations) {
+          const p = graphDestination(f.path, ref, resolve);
+          if (p && !pending.has(p)) direct.add(p);
+        }
+      await read(direct);
+    }
     if (!current()) return;
     this.files = found;
-    const graph = buildGraph([...found.values()], root, resolve, exists, sectionOffset);
+    const graph = buildGraph([...found.values()], root, resolve, exists, sectionOffset, include);
     for (const p of missed) graph.unchecked.add(p);
     this.graph = graph;
     if (this.previous !== root) {
       this.query.value = '';
-      this.detail.hidden = true;
+      if (!this.choosing) this.detail.hidden = true;
     }
     this.plot?.set(graph, root, this.previous === root);
     this.previous = root;
     this.issueButton.toggleClass('has-issues', !!graph.issues.length);
     this.issueButton.setAttribute('aria-label', t('待核对', 'Needs review') + ' ' + graph.issues.length);
     const total = graph.edges.reduce((n, e) => n + e.hits.length, 0);
-    this.status.textContent = !found.has(root)
+    this.status.textContent = !include && !found.has(root)
       ? t('笔记不可用', 'Note unavailable')
       : t(`${graph.notes.length} 篇 · ${total} 处引用`, `${graph.notes.length} notes · ${total} references`) +
         (graph.unchecked.size ? t(' · 部分未检查', ' · Partial') : '');
-    this.status.title =
+    this.status.title = include ? graphFolders.join('\n') :
       root +
       ' · ' +
       (this.folder
         ? t('同文件夹与直接目标', 'Folder and direct targets')
         : t('本篇与直接目标', 'Current note and direct targets'));
+    if (this.choosing) return;
     if (this.query.value) this.search();
     else if (!this.detail.hidden) this.clearPanel();
   }
+  private endScope(): void {
+    this.choosing = false;
+    this.detail.removeClass('reflo-graph-scope');
+    this.scopeButton.setAttribute('aria-expanded', 'false');
+  }
   private clearPanel() {
+    this.endScope();
     this.query.value = '';
     this.detail.hidden = true;
     this.detail.empty();
     this.plot?.select();
   }
   private panel(title: string) {
+    this.endScope();
     this.detail.empty();
     this.detail.hidden = false;
     const header = this.detail.createDiv({ cls: 'reflo-graph-heading' });

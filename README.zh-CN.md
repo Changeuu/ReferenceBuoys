@@ -12,7 +12,9 @@
 
 确实需要跳过去细读时，**浮标**会记住你从哪一行出发。连续跳了两次，就有两个浮标。想回哪一步就点哪一个，用过的那条会自动消失。
 
-[安装](#安装) · [完整使用指南](GUIDE.zh-CN.md) · [GitHub 发布版 2.0.0](https://github.com/Changeuu/ReferenceBuoys/releases/tag/2.0.0)
+有两步推导想留到明天再看？在两处各点一次「**浮标书签**」，左侧就会多出两枚颜色不同的小书签。点一下书签把它展开，再点一下就能回到那一步。手机和电脑各自保存书签。
+
+[安装](#安装) · [完整使用指南](GUIDE.zh-CN.md) · [GitHub 发布页](https://github.com/Changeuu/ReferenceBuoys/releases)
 
 ## 在实时预览里试一试
 
@@ -37,9 +39,10 @@ $$
 ## 围绕一个公式，还能做什么？
 
 - **看它怎么来的。** 一组递等式有多个编号时，预览会突出你引用的那一行。点「展开上下文」，可以向上、向下接着读。
-- **再往前追一步。** 预览里又碰到了一个引用，点它就能在同一个窗口继续读。点「后退」回到刚才那句话。
-- **看它用在哪里。** 点原文里的公式编号或目标标记，就能反查引用处。点其中一句，在窗内读它的上下文。
-- **看各章怎么连起来。** 从功能区打开引用图谱，也可以在新标签页查看。放大一篇笔记，看看哪些小节、公式和定义互有关联。
+- **再往前追一步。** 电脑上，预览里又碰到了引用，悬停片刻就能在旁边再开一层，逐层往下查。直接点引用则留在同一窗口，点「后退」回到刚才那句话。
+- **接着读原文。** 在章节预览或展开的上下文里滚动后，点「跳转」就能从预览中间那段接着读。
+- **看它用在哪里。** 点原文里的公式编号或目标标记，就能反查引用处。卡片右上角标出所在章节，原句中的公式会排版显示，本次引用会高亮。点其中一句，在窗内读它的上下文。
+- **看各章怎么连起来。** 打开引用图谱，在「图谱范围」里勾选这门课的几个文件夹。放大一篇笔记，拖动小节或公式，看看它和哪些推导相连。
 - **改名时核对引用。** 改完标题或编号，把光标移开。查看新旧写法，勾选需要同步的引用后再确认。
 - **把推导摘进笔记。** 在电脑上圈选预览中的一段文字，按 Ctrl+C。粘贴后，公式仍是 LaTeX，编号引用也保留原来的写法。
 
@@ -65,13 +68,13 @@ $$
 
 需要 Obsidian 1.8.0 或更高版本。主要面向 Windows 实时预览，Android 目前为试用支持。
 
-1. 下载 [reference-buoys-2.0.0.zip](https://github.com/Changeuu/ReferenceBuoys/releases/download/2.0.0/reference-buoys-2.0.0.zip) 安装包。
-2. 解压，将 **reference-buoys** 文件夹放到笔记库的 `.obsidian/plugins/` 下。打开这个文件夹，应当能直接看到 `main.js`、`manifest.json` 和 `styles.css`。
+1. 从 [Reference Buoys 2.0.6 发布页](https://github.com/Changeuu/ReferenceBuoys/releases/tag/2.0.6) 下载三个插件文件。需要指南和示例笔记时，可下载 `reference-buoys-2.0.6.zip`。从源码构建时，在项目目录依次运行 `npm ci` 和 `npm run build`。
+2. 将 `main.js`、`manifest.json` 和 `styles.css` 直接放进笔记库的 `.obsidian/plugins/reference-buoys/`。升级时先禁用插件，只替换这三个文件，保留原有的 `data.json`。
 3. 在「设置 → 第三方插件」启用 **Reference Buoys**。列表还没刷新时，重启 Obsidian。
-4. 在 2.0.0 的插件设置中，可以将「界面语言」设为跟随 Obsidian、简体中文或 English。切换语言不改 Markdown。
+4. 在插件设置中，可以将「界面语言」设为跟随 Obsidian、简体中文或 English。切换语言不改 Markdown。
 
 Android 上轻点引用即可预览。在平板上开启「手写笔阅读模式」后，用笔点开预览，用手指点按跳转。
 
-把压缩包里的「示例笔记」文件夹复制到库中，打开「引用浮标体验.md」。体验新图谱时，打开「引用图谱」里的「束缚电荷.md」，在新标签页打开图谱，搜索 `2.13`。详见[引用图谱指南](GUIDE.zh-CN.md#引用图谱)。
+想试一试？把仓库里的 `examples` 文件夹复制到库中，打开「引用浮标体验.md」。也可以打开「引用图谱」里的「束缚电荷.md」，在新标签页打开图谱，搜索 `2.13`。详见[引用图谱指南](GUIDE.zh-CN.md#引用图谱)。
 
 [完整使用指南](GUIDE.zh-CN.md) · [反馈问题](https://github.com/Changeuu/ReferenceBuoys/issues) · [MIT 许可证](https://github.com/Changeuu/ReferenceBuoys/blob/main/LICENSE) · Changeuu

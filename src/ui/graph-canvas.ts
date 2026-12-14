@@ -1,5 +1,6 @@
 import type { Cloud, Dot, Layout, Strand } from '../core/graph-layout';
 import { arrange } from '../core/graph-layout';
+import { GraphMotion, type Movable } from '../core/graph-motion';
 import type { Graph, GraphEdge, GraphNode } from '../core/graph';
 import { t } from '../i18n';
 
@@ -61,7 +62,14 @@ export class GraphCanvas {
   private observer: ResizeObserver;
   private abort = new AbortController();
   private frame?: number;
-  private animation?: number;
+  private animation?: { start: Camera; dest: Camera; at: number; duration: number; zoom: boolean };
+  private motion?: GraphMotion;
+  private readonly reduced: MediaQueryList;
+  private lastFrame?: number;
+  private momentum?: { x: number; y: number };
+  private glow = 0;
+  private hoverFade?: Hit;
+  private pulse = 1;
   private width = 0;
   private height = 0;
   private view: Camera = { x: 0, y: 0, k: 1 };
@@ -71,7 +79,10 @@ export class GraphCanvas {
   private areas: Array<{ pos: Spot; hit: Hit; width?: number }> = [];
   private over?: Hit;
   private touches = new Map<number, { x: number; y: number }>();
-  private down?: { x: number; y: number; view: Camera; moved: boolean };
+  private down?: {
+    x: number; y: number; view: Camera; moved: boolean; hit?: Hit; drag?: Movable;
+    time: number; vx: number; vy: number;
+  };
   private path?: string;
   private selected?: Dot;
   private covered = false;
@@ -86,6 +97,7 @@ export class GraphCanvas {
   ) {
     this.win = canvas.ownerDocument.defaultView!;
     this.ctx = canvas.getContext('2d')!;
+    this.reduced = this.win.matchMedia('(prefers-reduced-motion: reduce)');
     const { signal } = this.abort;
     canvas.addEventListener(
       'pointerdown',
@@ -94,19 +106,38 @@ export class GraphCanvas {
         this.stop();
         canvas.setPointerCapture(e.pointerId);
         this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        this.down = { x: e.clientX, y: e.clientY, view: this.view, moved: this.touches.size > 1 };
-        this.over = undefined;
-        this.tooltip.hidden = true;
+        const multi = this.touches.size > 1;
+        const hit = multi ? undefined : this.hit(e.offsetX, e.offsetY);
+        if (multi) this.motion?.release(this.reduced.matches);
+        const drag = !e.shiftKey && hit && !('issue' in hit)
+          ? 'dot' in hit ? hit.dot : hit.cloud : undefined;
+        this.down = { x: e.clientX, y: e.clientY, view: this.view, moved: multi, hit, drag,
+          time: e.timeStamp, vx: 0, vy: 0 };
+        this.draw();
       },
       { signal }
     );
     canvas.addEventListener('pointermove', (e) => this.move(e), { signal });
     const end = (e: PointerEvent) => {
       const pressed = this.down;
-      this.touches.delete(e.pointerId);
-      if (!this.touches.size) this.down = undefined;
-      if (!pressed || pressed.moved || e.type !== 'pointerup') return;
-      const found = this.hit(e.offsetX, e.offsetY);
+      if (!this.touches.delete(e.pointerId)) return;
+      if (this.touches.size) {
+        const [last] = this.touches.values();
+        this.down = { x: last.x, y: last.y, view: this.view, moved: true, time: e.timeStamp, vx: 0, vy: 0 };
+        return;
+      }
+      this.down = undefined;
+      this.canvas.removeClass('is-pulling');
+      this.motion?.release(this.reduced.matches);
+      this.draw();
+      if (!pressed || e.type !== 'pointerup') return;
+      if (pressed.moved) {
+        if (!pressed.drag && !this.reduced.matches && e.timeStamp - pressed.time < 70) {
+          this.momentum = { x: pressed.vx, y: pressed.vy };
+        }
+        return;
+      }
+      const found = pressed.hit;
       if (found && 'issue' in found) this.show(undefined, found.issue);
       else if (found && 'dot' in found) this.show(found.dot.node);
       else if (found && 'cloud' in found) this.focus(found.cloud.note.path);
@@ -118,7 +149,7 @@ export class GraphCanvas {
     canvas.addEventListener(
       'pointerleave',
       () => {
-        this.over = undefined;
+        this.hover(undefined);
         this.tooltip.hidden = true;
         this.draw();
       },
@@ -160,15 +191,37 @@ export class GraphCanvas {
     this.resize();
   }
 
+  clear(): void {
+    this.stop();
+    this.down = undefined;
+    this.touches.clear();
+    this.motion = undefined;
+    this.canvas.removeClass('is-pulling');
+    this.hoverFade = undefined;
+    this.glow = 0;
+    this.graph = undefined;
+    this.layout = undefined;
+    this.selected = undefined;
+    this.path = undefined;
+    this.areas = [];
+    this.draw();
+  }
   set(graph: Graph, root: string, same: boolean): void {
     const keep = same && this.graph?.notes.length === graph.notes.length && !this.covered;
+    this.stop();
+    this.down = undefined;
+    this.touches.clear();
+    this.canvas.removeClass('is-pulling');
     this.graph = graph;
     this.layout = arrange(graph, root, this.width / Math.max(1, this.height));
-    this.over = undefined;
+    this.motion = new GraphMotion(this.layout, this.reduced.matches, same ? this.motion : undefined);
+    this.hoverFade = undefined;
+    this.glow = 0;
+    this.areas = [];
     this.selected = undefined;
     this.covered = false;
     this.tooltip.hidden = true;
-    if (!same) this.path = undefined;
+    if (!same || !graph.notes.some(n => n.path === this.path)) this.path = undefined;
     if (keep) this.draw();
     else this.fit(false);
   }
@@ -219,33 +272,57 @@ export class GraphCanvas {
     };
     this.go(next, animate);
   }
+  private hover(hit?: Hit): void {
+    if (hit && hit !== this.over) {
+      this.hoverFade = hit;
+      this.pulse = 0;
+    }
+    this.over = hit;
+    this.canvas.toggleClass('is-hovering', !!hit);
+  }
   private stop(): void {
-    if (this.animation !== undefined) this.win.cancelAnimationFrame(this.animation);
     this.animation = undefined;
-    this.over = undefined;
+    this.momentum = undefined;
+    this.hover(undefined);
     this.tooltip.hidden = true;
   }
-  private go(dest: Camera, animate: boolean): void {
+  private go(dest: Camera, animate: boolean, zoom = false): void {
     this.stop();
-    if (!animate || this.win.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      this.view = dest;
-      this.draw();
-      return;
+    if (!animate || this.reduced.matches) this.view = dest;
+    else this.animation = { start: this.view, dest, at: this.win.performance.now(),
+      duration: zoom ? 170 : 420, zoom };
+    this.draw();
+  }
+  private advance(now: number, dt: number): void {
+    const reduce = this.reduced.matches;
+    this.motion?.step(dt, reduce);
+    const camera = this.animation;
+    if (camera) {
+      const { start, dest, at, duration, zoom } = camera;
+      const v = reduce ? 1 : clamp((now - at) / duration, 0, 1);
+      const p = zoom ? 1 - Math.pow(1 - v, 3) : v * v * (3 - 2 * v);
+      const k = start.k * Math.pow(dest.k / start.k, p);
+      // Interpolate inverse scale while zooming to keep the pointer anchored.
+      const t = zoom && start.k !== dest.k ? (1 / start.k - 1 / k) / (1 / start.k - 1 / dest.k) : p;
+      this.view = { x: start.x + (dest.x - start.x) * t, y: start.y + (dest.y - start.y) * t, k };
+      if (v >= 1) { this.view = dest; this.animation = undefined; }
     }
-    const start = this.view,
-      begin = this.win.performance.now();
-    const tick = (now: number) => {
-      const v = clamp((now - begin) / 350, 0, 1),
-        p = v * v * (3 - 2 * v);
-      this.view = {
-        x: start.x + (dest.x - start.x) * p,
-        y: start.y + (dest.y - start.y) * p,
-        k: start.k * Math.pow(dest.k / start.k, p)
-      };
-      this.draw();
-      this.animation = v < 1 ? this.win.requestAnimationFrame(tick) : undefined;
-    };
-    this.animation = this.win.requestAnimationFrame(tick);
+    if (this.momentum) {
+      const speed = this.momentum;
+      if (reduce || Math.hypot(speed.x, speed.y) < 6) this.momentum = undefined;
+      else {
+        const decay = Math.exp(-10 * dt);
+        this.view.x -= speed.x * (1 - decay) / (10 * this.view.k);
+        this.view.y -= speed.y * (1 - decay) / (10 * this.view.k);
+        speed.x *= decay;
+        speed.y *= decay;
+      }
+    }
+    const target = this.over || this.selected ? 1 : 0;
+    this.glow += (target - this.glow) * (reduce ? 1 : 1 - Math.exp(-22 * dt));
+    if (Math.abs(target - this.glow) < 0.008) this.glow = target;
+    if (!this.glow && !target) this.hoverFade = undefined;
+    this.pulse = reduce || !target ? 1 : Math.min(1, this.pulse + dt / 0.56);
   }
   focus(path?: string): void {
     this.show();
@@ -255,19 +332,18 @@ export class GraphCanvas {
   select(n?: GraphNode, covered = false): void {
     this.covered = covered;
     this.selected = n ? this.layout?.dots.get(n) : undefined;
-    if (n) this.path = n.note.path;
+    if (n) { this.path = n.note.path; this.pulse = 0; }
+    else { this.hoverFade = undefined; this.glow = 0; }
     this.fit(true);
   }
-  zoom(by: number, x = this.width / 2, y = this.height / 2): void {
-    this.stop();
-    const p = this.view,
+  zoom(by: number, x = this.width / 2, y = this.height / 2, continuous = false): void {
+    const p = !continuous && this.animation?.zoom ? this.animation.dest : this.view,
       k = clamp(p.k * by, this.base * 0.45, Math.max(8, this.base * 12));
-    this.view = {
+    this.go({
       x: p.x + (x - this.width / 2) * (1 / p.k - 1 / k),
       y: p.y + (y - this.height / 2) * (1 / p.k - 1 / k),
       k
-    };
-    this.draw();
+    }, !continuous, true);
   }
   private hit(x: number, y: number): Hit | undefined {
     for (let i = this.areas.length - 1; i >= 0; i--) {
@@ -288,24 +364,39 @@ export class GraphCanvas {
         this.zoom(
           Math.hypot(e.clientX - b.x, e.clientY - b.y) / Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
           (e.clientX + b.x) / 2 - r.left,
-          (e.clientY + b.y) / 2 - r.top
+          (e.clientY + b.y) / 2 - r.top, true
         );
         this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        this.down = { x: NaN, y: NaN, view: this.view, moved: true };
         return;
       }
       const dx = e.clientX - d.x,
         dy = e.clientY - d.y;
-      if (!Number.isFinite(dx) || (!d.moved && Math.hypot(dx, dy) < 5)) return;
+      if (!d.moved && Math.hypot(dx, dy) < 5) return;
+      if (!d.moved && d.drag) {
+        this.motion?.grab(d.drag);
+        this.canvas.addClass('is-pulling');
+      }
       d.moved = true;
-      this.view = { x: d.view.x - dx / d.view.k, y: d.view.y - dy / d.view.k, k: d.view.k };
+      if (d.drag) this.motion?.drag(dx / d.view.k, dy / d.view.k, this.reduced.matches);
+      else {
+        const prev = this.touches.get(e.pointerId)!;
+        const fps = 1000 / Math.max(8, e.timeStamp - d.time);
+        d.vx = d.vx * 0.55 + 0.45 * clamp((e.clientX - prev.x) * fps, -1600, 1600);
+        d.vy = d.vy * 0.55 + 0.45 * clamp((e.clientY - prev.y) * fps, -1600, 1600);
+        d.time = e.timeStamp;
+        this.view = { x: d.view.x - dx / d.view.k, y: d.view.y - dy / d.view.k, k: d.view.k };
+      }
+      this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       this.draw();
       return;
     }
     if (e.pointerType === 'touch' || this.animation !== undefined) return;
     const hit = this.hit(e.offsetX, e.offsetY);
-    this.canvas.toggleClass('is-hovering', !!hit);
-    this.over = hit;
+    const prev = this.over;
+    if (!prev || !hit || ('dot' in prev ? !('dot' in hit && prev.dot === hit.dot) :
+        'cloud' in prev ? !('cloud' in hit && prev.cloud === hit.cloud) : !('issue' in hit && prev.issue === hit.issue))) {
+      this.hover(hit);
+    }
     this.tooltip.hidden = !hit;
     if (hit) {
       this.tooltip.textContent =
@@ -327,20 +418,25 @@ export class GraphCanvas {
   }
   draw(): void {
     if (this.closed || this.frame !== undefined) return;
-    this.frame = this.win.requestAnimationFrame(() => {
+    this.frame = this.win.requestAnimationFrame((now) => {
       this.frame = undefined;
+      const dt = this.lastFrame === undefined ? 1 / 60 : clamp((now - this.lastFrame) / 1000, 0.001, 0.05);
+      this.advance(now, dt);
       this.paint();
+      const lighting = this.glow !== (this.over || this.selected ? 1 : 0) || this.pulse < 1;
+      if (this.animation || this.motion?.active || this.momentum || lighting) {
+        this.lastFrame = now;
+        this.draw();
+      } else this.lastFrame = undefined;
     });
   }
   destroy(): void {
     this.closed = true;
     this.abort.abort();
     this.observer.disconnect();
-    this.stop();
+    this.clear();
     if (this.frame !== undefined) this.win.cancelAnimationFrame(this.frame);
-    this.layout = undefined;
-    this.graph = undefined;
-    this.areas = [];
+    this.frame = undefined;
   }
   private paint(): void {
     const g = this.ctx,
@@ -348,14 +444,22 @@ export class GraphCanvas {
       { k } = this.view;
     this.areas = [];
     g.clearRect(0, 0, w, h);
-    if (!this.layout || !this.graph || !w || !h) return;
+    if (!this.layout || !this.graph || !this.motion || !w || !h) return;
+    const motion = this.motion, intensity = this.glow;
+    if (!this.layout.clouds.length) {
+      g.font = '13px "Segoe UI", sans-serif';
+      g.fillStyle = this.canvas.ownerDocument.body.classList.contains('theme-dark') ? '#acaabc' : '#625f72';
+      g.textAlign = 'center';
+      g.fillText(t('当前范围内暂无引用', 'No references in this scope'), w / 2, h / 2);
+    }
     const { clouds, dots, paths } = this.layout;
     const dark = this.canvas.ownerDocument.body.classList.contains('theme-dark');
     const ink = dark ? '#e5e2f6' : '#272036',
       bg = dark ? '#17171e' : '#f9f9fc';
     const accent = (c: Cloud) => (dark ? c.color : dim(c.color));
-    const selected = this.selected ?? (this.over && 'dot' in this.over ? this.over.dot : undefined);
-    const highlight = !selected && this.over && 'cloud' in this.over ? this.over.cloud : undefined;
+    const hover = this.over ?? this.hoverFade;
+    const selected = this.selected ?? (hover && 'dot' in hover ? hover.dot : undefined);
+    const highlight = !selected && hover && 'cloud' in hover ? hover.cloud : undefined;
     const scale = clamp(Math.pow(k, 0.55), 0.55, 1.7);
     const point = (p: Spot, r: number): Spot => ({
       x: w / 2 + (p.x - this.view.x) * k,
@@ -380,25 +484,29 @@ export class GraphCanvas {
       gradient.addColorStop(1, alpha(col, 0));
       circle(p, gradient);
     };
-    this.scaleLabel.textContent = Math.round((k / this.base) * 100) + '%';
+    const percent = Math.round((k / this.base) * 100) + '%';
+    if (percent !== this.scaleLabel.textContent) this.scaleLabel.textContent = percent;
     const active = new Set<Dot>(),
       lit = new Set<Dot>(),
       sizes = new Map<Cloud, Spot>(),
       points = new Map<Dot, Spot>();
     for (const cloud of clouds) {
-      const pos = point(cloud, cloud.r * k);
+      const body = motion.at(cloud);
+      const pos = point(body, body.r * k);
       sizes.set(cloud, pos);
       if (!visible(pos)) continue;
       const hot = cloud === highlight || cloud === selected?.cloud;
       const col = cloud.color;
-      glow({ ...pos, r: pos.r * 1.28 }, col, hot ? 0.14 : 0.07);
-      circle(pos, alpha(col, hot ? 0.14 : 0.083), alpha(col, hot ? 0.77 : 0.39), hot ? 1.45 : 0.92);
+      const strength = hot ? intensity : 0;
+      glow({ ...pos, r: pos.r * 1.28 }, col, 0.058 + strength * 0.09);
+      circle(pos, alpha(col, 0.067 + 0.072 * strength), alpha(col, 0.35 + 0.45 * strength), 0.92 + 0.55 * strength);
       this.areas.push({ hit: { cloud }, pos });
     }
     const resolve = (p: Dot) => {
       let pos = points.get(p);
       if (!pos) {
-        pos = point(p, Math.min(p.r * scale, Math.max(1.15, p.cloud.r * k * 0.105)));
+        const body = motion.at(p);
+        pos = point(body, Math.min(body.r * scale, Math.max(1.15, p.cloud.r * k * 0.105)) * (p === selected ? 1 + 0.32 * intensity : 1));
         points.set(p, pos);
       }
       return pos;
@@ -419,14 +527,20 @@ export class GraphCanvas {
             ? '#b8b6d6'
             : '#66628a'
           : accent(a.cloud);
-      const fade = hot ? 0.95 : selected ? 0.064 : highlight && highlight !== a.cloud ? 0.088 : external ? 0.255 : 0.35;
-      g.lineWidth = (hot ? 1.65 : 0.87) + Math.min(2, Math.log2(edge.hits.length) * 0.36);
+      const normal = external ? 0.26 : 0.35;
+      const fade = normal + intensity * ((hot ? 0.94 : selected ? 0.06 : highlight && highlight !== a.cloud ? 0.08 : normal) - normal);
+      g.lineWidth = 0.87 + (hot ? 0.78 * intensity : 0) + Math.min(2, Math.log2(edge.hits.length) * 0.36);
       g.strokeStyle = alpha(!dark && hot ? dim(color) : color, fade);
       g.beginPath();
       g.moveTo(A.x, A.y);
       if (a === b) g.arc(A.x + A.r, A.y - A.r, A.r * 0.92, 0, Math.PI * 2);
       else g.lineTo(B.x, B.y);
       g.stroke();
+      if (hot && this.pulse < 1 && hotEdges.length <= 60 && Math.hypot(A.x - B.x, A.y - B.y) > 30) {
+        const f = this.pulse;
+        circle({ x: A.x + (B.x - A.x) * f, y: A.y + (B.y - A.y) * f, r: 2.3 },
+          alpha(dark ? '#ffffff' : color, Math.sin(f * Math.PI) * 0.95));
+      }
       if (hot && selected && Math.hypot(A.x - B.x, A.y - B.y) > 32) {
         const ang = Math.atan2(B.y - A.y, B.x - A.x),
           x = B.x - Math.cos(ang) * (B.r + 4),
@@ -476,14 +590,14 @@ export class GraphCanvas {
       if (!visible(pos)) continue;
       const muted = (!!selected && !bright) || (highlight && highlight !== p.cloud && !bright);
       const color = accent(p.cloud),
-        alphaLevel = muted ? 0.34 : 0.94;
+        alphaLevel = 0.94 - (muted ? 0.64 * intensity : 0);
       if ((hub || primary) && !muted && pos.r > 3)
-        glow({ ...pos, r: pos.r * 2.8 }, p.cloud.color, primary ? 0.79 : 0.31);
+        glow({ ...pos, r: pos.r * 2.8 }, p.cloud.color, primary ? 0.31 + 0.48 * intensity : 0.31);
       if (hub && pos.r >= 3) {
         circle(pos, bg, alpha(color, alphaLevel), Math.min(2, pos.r * 0.21));
         circle({ ...pos, r: pos.r * 0.64 }, alpha(color, alphaLevel));
       } else circle(pos, alpha(bright ? ink : color, alphaLevel));
-      if (primary) circle({ ...pos, r: pos.r + 4 }, 'transparent', ink, 1.5);
+      if (primary) circle({ ...pos, r: pos.r + 4 + 3 * (1 - intensity) }, 'transparent', alpha(ink, intensity), 1.5);
       const sparse = dots.size <= 28 && radius >= 185;
       const near =
         sparse ||

@@ -10,14 +10,14 @@ Existing heading links such as `[[#Energy]]` and `[[Mechanics#Energy]]` also sup
 
 Built for **Live Preview**, with manual numbering and support for sublabels such as `1.13a` and `1.13b`.
 
-**Version 2.0.0 · Windows + Android (experimental) · Obsidian 1.8.0 or later**
+**Version 2.0.6 · Windows + Android (experimental) · Obsidian 1.8.0 or later**
 
 ## Installation
 
-Download [reference-buoys-2.0.0.zip](https://github.com/Changeuu/ReferenceBuoys/releases/download/2.0.0/reference-buoys-2.0.0.zip). It includes the plugin, both guides and sample notes.
+Download the three plugin files from [GitHub releases](https://github.com/Changeuu/ReferenceBuoys/releases/latest). The plugin ZIP also includes the guides and example notes.
 
-1. Extract the ZIP and copy its **`reference-buoys` folder** into your vault's `.obsidian/plugins/` directory.
-2. Check that the three plugin files are directly inside that folder:
+1. Create a folder called `reference-buoys` under `.obsidian/plugins/` in your vault.
+2. Copy `main.js`, `manifest.json` and `styles.css` directly into that folder.
 
    ```text
    Your vault/
@@ -30,11 +30,9 @@ Download [reference-buoys-2.0.0.zip](https://github.com/Changeuu/ReferenceBuoys/
    ```
 
 3. In Obsidian, open **Settings → Community plugins** and enable **Reference Buoys**. Restart Obsidian if the plugin does not appear yet.
-4. Copy the ZIP's `示例笔记` folder into your vault and switch to **Live Preview**. Start with `Reference graph/Bound charge.md` for the English walkthrough or `引用浮标体验.md` for the Chinese introduction.
+4. To try the examples, copy the repository’s `examples` folder or the release archive’s `示例笔记` folder into your vault and switch to **Live Preview**. Start with `Reference graph/Bound charge.md` for the English walkthrough or `引用浮标体验.md` for the Chinese introduction.
 
-No Node.js installation or build command is needed for the packaged plugin.
-
-**Upgrading:** Disable the plugin, replace `main.js`, `manifest.json`, and `styles.css` in its folder, then enable it again. Keep your existing `data.json` to preserve settings.
+**When upgrading**, disable the plugin, replace just those three files, then enable it again. Keep your existing `data.json` to preserve settings.
 
 ## Language
 
@@ -48,15 +46,35 @@ Only the displayed text changes. For example, `@{2.13}` appears as (Eq. 2.13) in
 2. Use **Back** and **Forward** to revisit those steps. Each window has its own history and remembers where you were reading. Close the window to discard that history.
 3. The preview resolves local labels in the note it is showing. From **Polarized sphere**, follow the reference to equation 2.13 in **Bound charge**, then follow 2.12. Both equations belong to **Bound charge**.
 
-For a reverse lookup, click the equation number beside the rendered formula or the rendered label below a figure, table, definition, theorem or other marked block. You can also choose **Citations** in its preview. Choose a result to read it in the window. Use the arrow beside it to jump to the original passage and leave a buoy. Window history never adds buoys to your note.
+On desktop, pause over a numbered reference or section link inside a preview for about 650 ms to open a second window alongside it. You can repeat this at any depth. Move the pointer into the new window to keep the previous ones open. Pin a window to keep it independently. Esc closes one layer at a time. If you increased the usual hover delay, each inner preview waits at least 300 ms longer than the first. Mobile keeps the existing tap navigation.
+
+**Jump** goes to the original equation, heading or other target until you scroll vertically. After you scroll through a section or its expanded context, Jump takes you to the passage nearest the middle of the preview. On desktop, hold Shift while clicking Jump to go to the original target instead. A cross-note jump still opens a new tab and leaves a return buoy in the original note.
+
+For a reverse lookup, click the equation number beside the rendered formula or the rendered label below a figure, table, definition, theorem or other marked block. You can also choose **Citations** in its preview. Each card shows the nearest preceding heading at the top right, or **# Body** before the first heading. Equations are typeset, and the exact citation is highlighted even when the same label occurs twice in one sentence. Choose a result to read it in the window. Use the arrow beside it to jump to the original passage and leave a buoy. Window history never adds buoys to your note.
 
 ## Reference graph
 
-Open a Markdown note, then use the ribbon icon or **Open reference graph in sidebar** for a compact map. It starts with the active note and its direct targets. Use **Open reference graph in new tab** for a larger view. The new tab includes notes from the same folder by default. You can change the folder scope without scanning the vault.
+Open a note and use the graph icon in the ribbon or **Open reference graph in sidebar**. For a larger view, choose **Open reference graph in new tab**. The **×** (**Close graph**) at the right end of the graph toolbar closes only that graph. Other tabs and sidebar panels stay open.
+
+### Focus on one course
+
+Suppose you keep your lectures in `Physics/Electrodynamics` and your problem sets in `Physics/Electrodynamics exercises`.
+
+1. Click the folder icon at the top of the graph to open **Graph scope**.
+2. Under **Selected folders only**, search for both folders and check each one. Clear **Include subfolders** to use only notes directly inside those folders.
+3. Choose **Apply**. The sidebar and the graph tab remember the same selection. Opening a note for a different course leaves the graph focused on the selected folders.
+
+The graph skips targets outside the selected folders. Links to those targets stay out of **Needs review**. Within the chosen folders, the graph hides notes that have no connections or issues to review. If a folder temporarily disappears during sync, the list marks it **Unavailable** and keeps it selected.
+
+To clear the folder selection, choose **Current note** or **Same folder** in **Graph scope**. The sidebar defaults to the active note. A new graph tab starts with the notes in the same folder, excluding subfolders. Both modes also include direct targets.
+
+### Follow a derivation
 
 Each large circle represents one note. Select it to zoom in. Rings mark sections and solid dots mark numbered material. A line starts in the section containing a reference and points to the cited target. If a sentence cites two equations, they share a source section. This alone does not imply that one equation follows from the other.
 
-Try **Include sibling notes** and search for `2.13` in the English example. Pick the equation and select **Incoming** to see where it appears. **Open passage** takes you to a citing sentence. Pick a section and use **Outgoing** to see what it cites. Use **Preview** to read a section or equation on the map, or **Open source** to go to the note.
+Drag a note circle or zoom in and drag an individual node. The lines follow as you move, and the nodes spring back gently when you let go. Drag empty space to pan and use the mouse wheel to zoom. The graph respects your system’s reduced motion setting.
+
+Open the example note `Reference graph/Bound charge.md`, choose **Graph scope → Same folder** and search for `2.13`. Pick the equation and select **Incoming** to see where the derivation in **Polarized sphere** uses it. **Open passage** takes you to a citing sentence. Pick a section and use **Outgoing** to see what it cites. Use **Preview** to read a section or equation on the map, or **Open source** to go to the note.
 
 If the map looks crowded, reduce **Display options → Link density**. Open **Needs review** to check unresolved or ambiguous links. **Partial** means some notes still need checking. A target in one of those notes may still exist. Folder coverage does not change how bare labels resolve or add suggestions from other notes.
 
@@ -270,11 +288,33 @@ An ordinary line break continues the paragraph; a blank line separates paragraph
 
 The command does not infer where a definition ends or scan the whole note: your selection sets its boundaries. Partial lines, incomplete formula/code blocks, already marked targets, and duplicate labels of the same type are rejected. Cancel leaves the note unchanged; a confirmation cannot overwrite a note or selection changed while the dialog was open.
 
-Short citations such as `定义 1.1.4` and `定理 1.13a` still use **转换选中的引用**. Common Chinese and English presets are included, and custom templates and template generation support both types. The package includes `定义与定理体验.md`.
+Short citations such as `定义 1.1.4` and `定理 1.13a` still use **转换选中的引用**. Common Chinese and English presets are included, and custom templates and template generation support both types. Try `定义与定理体验.md` in the examples folder.
+
+## Buoy bookmarks
+
+Scroll the passage you want to remember to the middle of the screen. Tap the bookmark icon with a plus sign in the ribbon, or run **Buoy bookmark**. You can add this command to the mobile toolbar. Each use adds a new bookmark and assigns it a color.
+
+The margin stays clear until you add a bookmark. A small notched ribbon follows the marked line along the left edge. When the line scrolls out of view, the bookmark stays at the top or bottom of the pane. It follows the text again as soon as the line comes back into view.
+
+| Action | Result |
+| --- | --- |
+| Tap a bookmark once | Expand it while keeping the note in place |
+| Tap it again | Jump to the marked passage and keep the bookmark |
+| Drag an expanded bookmark to another line | Release to snap it back to the left edge and save just that bookmark's new position |
+| Press and hold an expanded bookmark | Delete it |
+| Tap the note or press Esc | Collapse the bookmark |
+
+Turn off **Show buoy bookmarks** to hide the ribbons. All three bookmark commands remain available. If a note has several bookmarks, **Go to buoy bookmark** and **Remove buoy bookmark** let you choose one.
+
+Live Preview uses a nonblank line near the middle of the screen. Reading view uses the visible passage when available and falls back to Obsidian's scroll position. Browsing other sections and following references leave your saved positions intact. Each device keeps its own bookmarks, including those saved in 2.0.3.
+
+If you add a few pages on your computer, your phone tries to find the passage by matching fingerprints of the line, nearby lines and the section heading. If the passage changed, disappeared or has several possible matches, a notice tells you the location is approximate. A temporarily empty note during sync keeps its bookmarks.
+
+Obsidian stores note paths, positions and fingerprints locally on this device for this vault. The plugin leaves your note text and `data.json` untouched when saving a bookmark. Clearing local app data removes bookmarks. Bookmarks follow file and folder renames reported by Obsidian. An external sync that replaces a file under a different name may break the connection.
 
 ## Android (experimental)
 
-Use the same ZIP and reference syntax on Android. Copy the `reference-buoys` folder into the Android vault's `.obsidian/plugins/` directory, then enable it in **Settings → Community plugins**.
+Android uses the same three files and reference syntax. Copy the files into `.obsidian/plugins/reference-buoys/` in your Android vault, then enable the plugin in **Settings → Community plugins**.
 
 | Default touch controls | Result |
 | --- | --- |
@@ -285,7 +325,7 @@ Use the same ZIP and reference syntax on Android. Copy the `reference-buoys` fol
 | Press and drag the size icon in the upper right | Drag right to widen this preview or up to make it taller. Other previews keep their own size |
 | Swipe down on the title bar at the usual size | Close the preview |
 | Scroll the note, tap outside the panel, or tap × in the upper right | Close the preview. Tap the reference again to reopen it |
-| Tap **跳转** (Jump) in the preview | Close the preview, jump to the source, and leave a return marker |
+| Tap **跳转** (Jump) in the preview | Jump to the target or, after scrolling, the passage in view. Leave a return marker |
 | Tap a return marker | Return to that reading position and remove only that marker |
 | Long-press a return marker | Open its removal menu |
 
@@ -301,7 +341,7 @@ When you select text in the editor, a small toolbar offers **转换引用** (Con
 
 Mobile uses the same local mixed-label autocomplete, repeated `{n}` / `{*}` templates and template generator as desktop. Number and template fields disable automatic capitalization and correction. Long formula previews show the referenced steps. Expand context to read the full group. Explicit numbered references such as `@{Chapter 2}{2.1}` and cross-note heading links both preview on tap and open a new tab when you jump, with a return marker.
 
-Android support has passed browser tests with touch input and phone-sized viewports. **Testing in Obsidian on a physical Android device is still needed.** See `手机端体验.md` in the ZIP's example folder for a short walkthrough.
+Android support has passed browser tests with touch input and phone-sized viewports. **Testing in Obsidian on a physical Android device is still needed.** See `手机端体验.md` in the examples folder for a short walkthrough.
 
 ## Reading and navigation on desktop
 
@@ -314,11 +354,14 @@ Android support has passed browser tests with touch input and phone-sized viewpo
 | Drag a pinned window's bottom-right corner | Resize it |
 | Click **展开上下文** (Expand context) | Read from the target in a taller preview. Use the wheel, drag the scrollbar, or drag the blank page margins vertically to keep reading |
 | Left-drag across preview text | Select across lines and paragraphs, then press Ctrl+C (Cmd+C on macOS) to copy text, formulas, and numbered references for pasting into a note. The preview remains read-only |
-| Click a reference or the preview's jump button | Jump to the source and leave a return marker |
+| Hover over a reference inside a preview | Open another preview alongside it after a longer pause |
+| Click a reference inside a preview | Follow it in the same window |
+| Click a reference in the note | Jump to the target and leave a return marker |
+| Click Jump in the preview | Go to the passage in view after scrolling. Shift-click to go to the original target |
 | Click a return marker | Restore your reading position and cursor, then remove that marker |
 | Click × beside a marker | Dismiss that marker |
 | Click **返回** (Return) | Collapse or expand the marker list |
-| Press Esc | Close the temporary preview, or a pinned preview when keyboard focus is inside it |
+| Press Esc | Close the innermost preview first, or a pinned preview when keyboard focus is inside it |
 
 Select a passage and press Ctrl+C or Cmd+C to copy the visible prose with its LaTeX formulas, including the original `$` or `$$` delimiters and any `\tag{...}`. Numbered references preserve their source syntax, including the destination in cross-note references such as `@fig{Chapter 2}{2.3}`. You can paste the result back into Obsidian. The preview stays read-only.
 
@@ -331,7 +374,7 @@ Each return marker shows a short excerpt from where you left. An arrow indicates
 - Inserting or deleting text in the same Live Preview editor moves return positions along with the edits.
 - If the original text is deleted, its marker is marked as unavailable and lets you return to a nearby position.
 - All note panes share the current session's return markers, including departures in other notes. The “clear this note” command clears markers whose departure was in the active note.
-- **Markers and preview windows are temporary.** They are cleared when Obsidian exits or the plugin is disabled or reloaded. Settings are saved.
+- **Return markers and preview windows are temporary.** They are cleared when Obsidian exits or the plugin is disabled or reloaded. Your buoy bookmarks stay saved.
 - Duplicate labels produce a list of possible targets so you can choose the intended one.
 
 ## Writing and converting references
@@ -408,7 +451,7 @@ Result:   @{2.1.1}
 
 Select the **whole citation**, including both brackets and the complete `$...$` span. Full-width and half-width brackets both work. Every selected inline math span must contain only the same label extracted by the template; formulas such as `$x+1$`, `$$...$$` blocks, and selections of only the digits inside math remain protected. The plugin does not automatically strip dollar signs or scan the note.
 
-The ZIP includes `选中转换练习.md` for practicing conversion.
+Try `选中转换练习.md` in the examples folder to practice conversion.
 
 ### Enter references directly
 
@@ -438,6 +481,9 @@ Available commands:
 | 转换选中的引用 | Convert selected reference |
 | 返回上一个浮标 | Return to previous buoy |
 | 清除此篇笔记的返回浮标 | Clear return buoys in this note |
+| 浮标书签 | Buoy bookmark |
+| 回到浮标书签 | Go to buoy bookmark |
+| 移除浮标书签 | Remove buoy bookmark |
 | 打开引用图谱侧栏 | Open reference graph in sidebar |
 | 在新标签页打开引用图谱 | Open reference graph in new tab |
 
@@ -453,7 +499,7 @@ Adjust whether context is expanded by default, autocomplete, and conversion temp
 
 This build targets **Windows desktop and Android (experimental), especially Live Preview**. Plain numbered references and autocomplete are local to the current note. Explicit two-brace references can name a Markdown note directly in the same folder. Heading wikilinks can name notes elsewhere in the vault and remain independent of numbered-reference syntax. Automatic numbering is not supported. iOS has not been tested.
 
-Automated tests cover parsing, context extraction, position tracking, heading section boundaries, cross-note return stacks, selected-reference conversion, template generation, definition/theorem target creation, formula overflow, multi-tag row highlighting, focused equation previews, CodeMirror widgets, and browser interactions. Browser tests use a simplified Obsidian API with real CodeMirror and MathJax. Earlier versions have been tried in Obsidian on Windows. Version 2.0.0 still needs hands-on testing in Obsidian on Windows and Android.
+Automated tests cover parsing, context extraction, position tracking, heading section boundaries, cross-note return stacks, selected-reference conversion, template generation, definition/theorem target creation, formula overflow, multi-tag row highlighting, focused equation previews, CodeMirror widgets, and browser interactions. Browser tests use a simplified Obsidian API with real CodeMirror and MathJax. Earlier versions have been tried in Obsidian on Windows. Version 2.0.6 still needs hands-on testing in Obsidian on Windows and Android.
 
 Suggested checks when trying the plugin:
 
@@ -462,11 +508,41 @@ Suggested checks when trying the plugin:
 3. Make two consecutive jumps, then use each return marker.
 4. Leave a marker, insert text near the top of the note, and return.
 5. Try a formula block with multiple sublabels, change a label, and create a duplicate.
-6. Reload the plugin and check that temporary markers are cleared.
+6. Run **Buoy bookmark** in two places. Expand one bookmark and drag it to another line. Scroll away and reload the plugin. Check that the return markers are gone and that both bookmarks take you to their saved positions.
 
 To [report an issue](https://github.com/Changeuu/ReferenceBuoys/issues), include your Obsidian version, theme, a minimal example note, and the steps that trigger the problem. Use sample content that you are comfortable sharing.
 
 ## Changelog
+
+### 2.0.6
+
+- On mobile and desktop, bookmarks now use native scrolling to follow the text and stick to the top or bottom edge. They realign when the layout changes. Saved bookmarks and gestures stay the same.
+
+### 2.0.5
+
+- Close an individual graph with the × in the upper right.
+- Search and select multiple folders in **Graph scope**. Choose whether to include subfolders. The sidebar and graph tab share that selection.
+- Drag notes and individual nodes. They ease back into place when released. Animations respect the system’s reduced motion setting.
+
+### 2.0.4
+
+- Save multiple colored bookmarks per note. The left margin stays clear until you add one. Existing bookmarks carry over.
+- Bookmarks follow the text and stay at the top or bottom when out of view. Tap to expand, then tap again to jump, drag to move or hold to delete.
+
+### 2.0.3
+
+- Save one reading bookmark per note on each device. Update it manually and resume at the same passage after edits.
+- Skip redundant checks of existing references when scrolling the note.
+
+### 2.0.2
+
+- Follow references across nested desktop previews, with a longer hover delay for inner windows.
+- Jump to the passage you scrolled to on desktop and mobile. Shift-click Jump on desktop to return to the original target.
+
+### 2.0.1
+
+- Back and Forward reuse up to four recently viewed pages per desktop preview and two on mobile. Older or edited pages reload from the note.
+- Citation cards show section headings, typeset math and highlight the matching reference. Very large equations are omitted from excerpts. Open the passage for the complete text.
 
 ### 2.0.0
 
@@ -628,12 +704,12 @@ Use Node.js 24. Windows is the recommended development and testing environment.
 
 ```text
 npm ci
-npm run check
-npm run test:ui
-npm run package
+npm run build
 ```
 
-`test:ui` runs component tests in a separate headless Microsoft Edge instance. Install Edge before running it. It does not operate your existing browser windows or Obsidian. Development dependencies are excluded from the release package.
+After building, copy `main.js`, `manifest.json` and `styles.css` from the project root as described in [Installation](#installation).
+
+`npm run check` runs unit tests and builds the plugin. `npm run test:ui` requires Microsoft Edge and runs the component tests in a separate headless browser. Your existing browser windows and Obsidian stay untouched.
 
 Source layout: `src/core` handles parsing and position tracking, `src/editor.ts` handles Live Preview, and `src/ui` contains the preview windows and return markers.
 

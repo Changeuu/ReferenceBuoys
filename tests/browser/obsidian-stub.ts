@@ -50,7 +50,15 @@ export class ItemView extends Component {
 export class Plugin extends Component {
   views = new Map<string, any>();
   registerView(type:string, factory:any) { this.views.set(type, factory); }
-  addRibbonIcon() { return document.createElement('div'); }
+  ribbon = new Map<string, HTMLElement>();
+  addRibbonIcon(icon: string, title: string, action: (event: MouseEvent) => void) {
+    const el = document.createElement('div');
+    el.title = title;
+    el.addEventListener('click', action);
+    this.ribbon.set(icon, el);
+    this.register(() => this.ribbon.delete(icon));
+    return el;
+  }
   extensions: any[] = []; commands: any[] = []; processors: any[] = [];
   constructor(public app: any, public manifest: any) { super(); }
   async loadData() { return structuredClone((window as any).savedData ?? null); }
@@ -132,6 +140,7 @@ export class Menu {
 }
 export function setIcon(el: HTMLElement, name: string) {
   const paths: Record<string, string> = {
+    bookmark: '<path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1Z"/>',
     x: '<path d="m6 6 12 12M6 18 18 6"/>', pin: '<path d="m16 3 5 5-4 1-4 4v4l-3-3-6 6 6-6-3-3h4l4-4z"/>',
     'pin-off': '<path d="m16 3 5 5-4 1-4 4v4l-3-3-6 6M3 3l18 18"/>', sigma: '<path d="M19 4H5l8 8-8 8h14"/>',
     image: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="m3 17 6-6 4 4 3-3 5 5"/><circle cx="15" cy="8" r="1"/>',

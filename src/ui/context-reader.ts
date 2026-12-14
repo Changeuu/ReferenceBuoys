@@ -6,12 +6,13 @@ import { renderPreviewMarkdown } from './preview-source';
 import type { DocumentIndex, Span } from '../core/model';
 import { createDetachedEl, isDOMElement } from './document-dom';
 import { t } from '../i18n';
+import { passageAt, type Passage } from './reading-position';
 
 type Direction = 'before' | 'after';
 interface Page { span: Span; el: HTMLElement; component?: Component; target: boolean; source?: string }
 interface Anchor { el: HTMLElement; top: number; scroll: number; page: Page; trail: number[]; text: string | null }
 /** A resumable page and block position, with no live renderer, DOM or document attached. */
-export interface ReaderPosition { span?: Span; top: number; left: number; trail: number[] }
+export interface ReaderPosition { targetTop?: number; span?: Span; top: number; left: number; trail: number[] }
 interface SelectionSnapshot { anchor: Node | null; anchorOffset: number; focus: Node | null; focusOffset: number }
 function snapshotSelection(selection: Selection | null): SelectionSnapshot | undefined {
   if (selection) return { anchor: selection.anchorNode, anchorOffset: selection.anchorOffset,
@@ -62,9 +63,11 @@ export class ContextReader {
   private loading = false;
   private started = false;
   private disposed = false;
+  private parked = false;
   private interacted = false;
   private preference: Direction = 'after';
   private previousScroll = 0;
+  private initialTargetTop?: number;
   private suppressClickUntil = 0;
   private deferred?: { key: string; scroll: number; width: number; height: number };
   private edgeIntent?: Direction;
@@ -90,11 +93,67 @@ export class ContextReader {
     this.describe(this.targetPage);
   }
 
+  /** Stop geometry work before a finished page leaves the document. In-flight
+   * pages use the ordinary bookmark path instead of measuring detached nodes. */
+  park(): boolean {
+    if (this.disposed || this.loading || this.patching || this.awaitingIndex || this.dirty.size ||
+      this.selectionGesture || this.pages.length > 8 || this.grab || !this.started) return false;
+    this.parked = true;
+    this.observer?.disconnect();
+    if (this.frame !== undefined) this.win.cancelAnimationFrame(this.frame);
+    this.frame = undefined;
+    this.edgeIntent = undefined;
+    this.busy();
+    return true;
+  }
+
+  resume(top: number, left: number): void {
+    if (this.disposed || !this.parked) return;
+    this.parked = false;
+    this.viewport.scrollTop = top;
+    this.viewport.scrollLeft = left;
+    if (this.viewport.clientHeight) {
+      // A resize or font load during the visit may have shifted the saved line.
+      this.restoreAnchor(this.anchor);
+      this.rememberAnchor();
+    }
+    this.observer?.observe(this.viewport);
+    for (const page of this.pages) this.observer?.observe(page.el);
+    this.schedule();
+  }
+
   bookmark(): ReaderPosition | undefined {
     const anchor = this.captureAnchor();
     if (!anchor) return;
-    return { span: anchor.page.target ? undefined : { ...anchor.page.span }, top: anchor.top,
+    if (this.viewport.clientHeight) this.anchor = anchor;
+    return { targetTop: this.initialTargetTop, span: anchor.page.target ? undefined : { ...anchor.page.span }, top: anchor.top,
       left: this.viewport.scrollLeft, trail: anchor.trail };
+  }
+
+  /** The window slides in both directions. Its numeric scrollTop changes
+   * even when the reader stays still, so compare the rendered target instead. */
+  passage(): Passage | undefined {
+    if (this.disposed || this.parked || !this.viewport.clientHeight || this.awaitingIndex) return;
+    const box = this.viewport.getBoundingClientRect();
+    if (this.viewport.contains(this.targetPage.el) && (this.initialTargetTop === undefined ||
+        Math.abs(this.targetPage.el.getBoundingClientRect().top - box.top - this.initialTargetTop) < 12)) return;
+    const y = box.top + box.height / 2;
+    let closest: Page | undefined, distance = Infinity;
+    for (const page of this.pages) {
+      const rect = page.el.getBoundingClientRect();
+      if (!rect.height || rect.top >= box.bottom || rect.bottom <= box.top) continue;
+      const gap = Math.max(0, rect.top - y, y - rect.bottom);
+      if (gap < distance) { distance = gap; closest = page; }
+    }
+    if (!closest || this.dirty.has(closest)) return;
+    const { from, to } = closest.span;
+    const markdown = this.index.source.slice(from, to);
+    if (closest.target) {
+      // Keep the original formula's precise tag, including on multi-tag rows.
+      if (this.targetEl.querySelector('.reflo-math-focus') || markdown.startsWith('$')) return;
+      return passageAt(this.targetEl, markdown, from, y);
+    }
+    return passageAt(closest.el, markdown, from, y);
   }
 
   async open(position?: ReaderPosition): Promise<void> {
@@ -152,6 +211,8 @@ export class ContextReader {
         const distance = focus.getBoundingClientRect().top - this.viewport.getBoundingClientRect().top;
         this.scrollBy(distance - Math.min(80, this.viewport.clientHeight / 4));
       }
+      this.initialTargetTop = position?.targetTop ??
+        (this.targetPage.el.getBoundingClientRect().top - this.viewport.getBoundingClientRect().top);
       this.rememberAnchor();
     } catch (error) {
       this.destroy();
@@ -279,6 +340,7 @@ export class ContextReader {
   private listen(): void {
     const signal = this.abort.signal;
     this.viewport.ownerDocument.addEventListener('selectionchange', () => {
+      if (this.parked) return;
       const selection = this.viewport.ownerDocument.getSelection();
       const owned = !!selection?.anchorNode && this.viewport.contains(selection.anchorNode);
       const retained = this.pages.filter(page => !page.target).length > 7;
@@ -289,6 +351,7 @@ export class ContextReader {
       this.schedule();
     }, { signal });
     this.viewport.addEventListener('scroll', () => {
+      if (this.parked) return;
       const current = this.viewport.scrollTop;
       if (current !== this.previousScroll) {
         this.preference = current < this.previousScroll ? 'before' : 'after';
@@ -343,7 +406,7 @@ export class ContextReader {
     }, { signal });
     if (this.win.ResizeObserver) {
       this.observer = new this.win.ResizeObserver(() => {
-        if (this.disposed || !this.viewport.clientHeight) return;
+        if (this.disposed || this.parked || !this.viewport.clientHeight) return;
         // Image/embedded-content sizes can settle after MarkdownRenderer resolves.
         // Retain the first visible block's offset unless the user has scrolled.
         if (this.anchor?.el.parentElement && this.viewport.contains(this.anchor.el)
@@ -488,7 +551,7 @@ export class ContextReader {
   }
 
   private schedule(): void {
-    if (this.disposed || owners.get(this.viewport) !== this || this.loading || this.patching || this.awaitingIndex || this.frame !== undefined) return;
+    if (this.disposed || this.parked || owners.get(this.viewport) !== this || this.loading || this.patching || this.awaitingIndex || this.frame !== undefined) return;
     this.frame = this.win.requestAnimationFrame(() => {
       this.frame = undefined;
       void this.fill();

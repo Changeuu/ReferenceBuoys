@@ -1,19 +1,24 @@
 import { t } from '../i18n';
 import { MarkdownView, Menu } from 'obsidian';
 import { iconButton } from './dom';
+import { ReadingBookmarkTab } from './reading-bookmark';
 import type ReferenceBuoysPlugin from '../main';
 import type { ReturnPoint } from '../core/anchors';
 
 export class BuoyPanel {
   private root: HTMLElement;
+  private readonly bookmark: ReadingBookmarkTab;
   private collapsed = false;
   private previousSignature = '';
   private longPressTimer?: number;
   constructor(private host: ReferenceBuoysPlugin, private view: MarkdownView) {
     view.contentEl.addClass('reflo-view-host');
+    this.bookmark = new ReadingBookmarkTab(host, view);
     this.root = view.contentEl.createDiv({ cls: `reflo-buoys${host.isMobile ? ' reflo-mobile-buoys' : ''}`, attr: { 'aria-label': t('本次阅读的返回浮标', 'Return buoys for this session') } });
   }
+  repositionBookmarks(): void { this.bookmark.schedule(); }
   render(): void {
+    this.bookmark.render();
     const path = this.view.file?.path;
     const points = path ? this.host.returnPoints() : [];
     if (!points.length) { this.cancelLongPress(); this.root.empty(); this.root.hidden = true; this.previousSignature = ''; return; }
@@ -93,7 +98,7 @@ export class BuoyPanel {
     if (this.longPressTimer !== undefined) window.clearTimeout(this.longPressTimer);
     this.longPressTimer = undefined;
   }
-  destroy(): void { this.cancelLongPress(); this.root.remove(); this.view.contentEl.removeClass('reflo-view-host'); }
+  destroy(): void { this.bookmark.destroy(); this.cancelLongPress(); this.root.remove(); this.view.contentEl.removeClass('reflo-view-host'); }
 }
 
 function noteName(path: string): string { return path.split('/').at(-1)?.replace(/\.md$/, '') ?? path; }

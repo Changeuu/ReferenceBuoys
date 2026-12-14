@@ -12,7 +12,9 @@ With Reference Buoys for Obsidian, hover over either number to see the equation.
 
 If you jump to the source, a *buoy* marks the line you left. Follow another reference and you’ll have two buoys. Click either one to return to that line and clear just that marker.
 
-[Install](#install) · [Full guide](GUIDE.md) · [GitHub release 2.0.0](https://github.com/Changeuu/ReferenceBuoys/releases/tag/2.0.0)
+Want to come back to two different steps tomorrow? Run **Buoy bookmark** at each one. A small colored bookmark follows each passage along the left edge. Tap a bookmark to expand it, then tap again to jump back. Each device keeps its own bookmarks.
+
+[Install](#install) · [Full guide](GUIDE.md) · [GitHub releases](https://github.com/Changeuu/ReferenceBuoys/releases)
 
 ## Try it in Live Preview
 
@@ -37,9 +39,10 @@ Hover over the first reference in the last sentence and pin the preview. Now hov
 ## Write once, read both ways
 
 - **Check a step.** When a derivation has several numbered lines, the preview highlights the one you cited. Expand the context to read what comes before and after.
-- **Trace a derivation.** Click a reference inside the preview to follow it in the same window. Use Back to return to the line you were reading.
-- **Find where it’s used.** Click a rendered equation number or a target label to see its citations. Pick a sentence to read it in context.
-- **See the connections.** Open the reference graph from the ribbon or in a new tab. Zoom into one note to explore its sections and numbered material. The graph starts from the current note and its links, with optional same-folder coverage.
+- **Trace a derivation.** Hover over a reference inside a desktop preview to open another preview alongside it. Keep following links this way, or click to stay in the same window and use Back to retrace your steps.
+- **Continue in the note.** Scroll through a section or its surrounding context, then click Jump to open the passage in the middle of the preview.
+- **Find where it’s used.** Click a rendered equation number or a target label to see its citations. Each card shows the section heading and highlights the citation alongside the typeset math. Pick a sentence to read it in context.
+- **See the connections.** Open the reference graph and use **Graph scope** to pick the folders for a course. Zoom into a note and drag a section or an equation to see which other steps it connects to.
 - **Review a rename.** After editing a heading or label, move the cursor away. Check the proposed changes and approve the references you want to update.
 - **Reuse a passage.** Select text in a desktop preview and copy it. The original LaTeX and reference markup come with it.
 
@@ -65,13 +68,13 @@ Put each `@#` marker on its own line. A figure and an equation can share a numbe
 
 Requires Obsidian 1.8.0 or later. Designed for Live Preview on Windows. Android support is experimental.
 
-1. Download [reference-buoys-2.0.0.zip](https://github.com/Changeuu/ReferenceBuoys/releases/download/2.0.0/reference-buoys-2.0.0.zip) from the release assets.
-2. Extract it. Copy the **reference-buoys** folder into `.obsidian/plugins/` inside your vault. The folder should contain `main.js`, `manifest.json` and `styles.css` directly.
+1. Download the three plugin files from [Reference Buoys 2.0.6](https://github.com/Changeuu/ReferenceBuoys/releases/tag/2.0.6). For the guides and example notes, choose `reference-buoys-2.0.6.zip`. To build from source, run `npm ci` and `npm run build`.
+2. Copy `main.js`, `manifest.json` and `styles.css` directly into `.obsidian/plugins/reference-buoys/` in your vault. When upgrading, disable the plugin first and keep your existing `data.json`.
 3. Enable **Reference Buoys** under **Settings → Community plugins**. Restart Obsidian if the plugin isn’t listed yet.
-4. In 2.0.0, choose **Follow Obsidian**, **English** or **简体中文** under **Reference Buoys → Language**. Your Markdown stays the same.
+4. Choose **Follow Obsidian**, **English** or **简体中文** under **Reference Buoys → Language**. Your Markdown stays the same.
 
 On Android, tap a reference to preview it. On tablets, the optional pen mode lets you preview with the pen and jump with a finger.
 
-For an English walkthrough, copy the entire `示例笔记/Reference graph` folder from the ZIP into your vault. Start with `Bound charge.md`. For the graph commands and their scope, see the [graph guide](GUIDE.md#reference-graph).
+For an English walkthrough, copy the repository’s `examples/Reference graph` folder into your vault. Start with `Bound charge.md` and follow the [graph guide](GUIDE.md#reference-graph).
 
 [Full guide](GUIDE.md) · [Report a problem](https://github.com/Changeuu/ReferenceBuoys/issues) · [MIT license](https://github.com/Changeuu/ReferenceBuoys/blob/main/LICENSE) · Changeuu

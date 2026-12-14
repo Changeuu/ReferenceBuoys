@@ -27,12 +27,16 @@ test('older saved settings retain manual templates, profile selection, switches 
       ] }
     ]
   };
-  assert.deepEqual(loadSettings({ settings }), { ...settings, language: 'auto' });
+  assert.deepEqual(loadSettings({ settings }), {
+    ...settings, language: 'auto', showReadingBookmark: true, graphFolders: [], graphSubfolders: true
+  });
   const older = loadSettings({ settings: { showContext: true, activeConversionProfile: 'book', conversionProfiles: settings.conversionProfiles } });
   assert.equal(older.activeConversionProfile, 'book');
   assert.equal(older.showContext, true);
   assert.equal(older.penReadingMode, false);
   assert.equal(older.mobileSelectionActions, true);
+  assert.equal(older.showReadingBookmark, true);
+  assert.equal(loadSettings({settings:{showReadingBookmark:false}}).showReadingBookmark, false);
   assert.deepEqual(loadSettings(JSON.parse(JSON.stringify({ settings: older })) as unknown), older);
 });
 

@@ -64,8 +64,8 @@ export async function renderPreviewMarkdown(app: App, markdown: string, el: HTML
     let prefix: string;
     do { prefix = `REFLOSOURCE${++serial}Q${Math.random().toString(36).slice(2)}TOKEN`; }
     while (markdown.includes(prefix));
-    // Bypass body postprocessors for links in the preview. These only respond
-    // to explicit activation, so hovering never opens another preview.
+    // Keep preview events separate from body postprocessors. The owning
+    // window resolves clicks and delayed desktop hovers against its note.
     let cursor = span.from;
     rendered = '';
     for (const ref of [...references, ...headings].sort((a, b) => a.from - b.from)) {

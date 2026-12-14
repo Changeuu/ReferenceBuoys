@@ -104,3 +104,26 @@ test('an unreadable sibling does not discard valid results and an outside source
   const folder = await queryFormulaMentions(setup.host, targetFor(), 'folder');
   assert.equal(folder.mentions.length, 2); assert.deepEqual(folder.unreadablePaths, ['Physics/不存在.md']);
 });
+
+test('excerpt boundaries preserve complete inline and display math on either side and mark only the exact occurrence', () => {
+  const math = '\\frac{\\partial\\Psi}{\\partial t}' + '+\\alpha'.repeat(26);
+  const note = [
+    '$$E=1\\tag{1.1.b}$$', '# 章', '### 三级小节', '前'.repeat(120) + '$' + math + '$ @{1.1.b} $$' + math + '$$' + '后'.repeat(200),
+    '二级标题', '---', '第一处 @{1.1.b}，第二处 @{1.1.b}。', '%%隐私内容%% @{1.1.b}。',
+  ].join('\r\n');
+  const hits = mentionsInDocument(indexDocument(note), path, targetFor(note));
+  assert.deepEqual(hits.map(hit => hit.heading), ['三级小节', '二级标题', '二级标题', '二级标题']);
+  assert.deepEqual(hits[0].parts!.filter(p => p.kind === 'math' || p.kind === 'display'),
+    [{ kind: 'math', text: math }, { kind: 'display', text: math }]);
+  assert.deepEqual(hits.slice(1, 3).map(hit => hit.parts!.filter(p => p.kind !== 'text').map(p => p.kind)),
+    [['hit', 'reference'], ['reference', 'hit']]);
+  assert.equal(hits[3].parts!.some(part => part.text.includes('隐私内容')), false);
+  assert.ok(hits.every(hit => hit.parts!.filter(p => p.kind === 'hit').length === 1));
+});
+
+test('oversized formulas and multiline block tails are omitted intact while the active reference stays readable', () => {
+  const note = '$$E=1\\tag{1.1.b}$$\n\n$$\n' + 'z'.repeat(3000) + '$$ @{1.1.b} $' + 'x'.repeat(2500) + '$';
+  const [hit] = mentionsInDocument(indexDocument(note), path, targetFor(note));
+  assert.equal(hit.excerpt, '…@{1.1.b}…');
+  assert.equal(hit.parts!.some(p => /z|x|\$/.test(p.text)), false);
+});

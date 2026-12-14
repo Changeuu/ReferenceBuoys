@@ -1,5 +1,6 @@
 import { defaultProfiles, loadProfiles, type ConversionProfile, type DragModifier } from './conversion';
 import { isRecord } from './saved-data';
+import { cleanGraphFolders } from './graph-scope';
 import type { Language } from '../i18n';
 
 export interface Settings {
@@ -11,6 +12,9 @@ export interface Settings {
   headingLinks: boolean;
   suggestions: boolean;
   mobileSelectionActions: boolean;
+  showReadingBookmark: boolean;
+  graphFolders: string[];
+  graphSubfolders: boolean;
   penReadingMode: boolean;
   buoySide: 'left' | 'right';
   dragConversion: DragModifier;
@@ -21,7 +25,8 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   language: 'auto',
   hoverDelay: 320, previewWidth: 460, showContext: false, headingLinks: true, bodyMathScroll: true,
-  suggestions: true, mobileSelectionActions: true, buoySide: 'right', penReadingMode: false,
+  suggestions: true, mobileSelectionActions: true, showReadingBookmark: true, buoySide: 'right', penReadingMode: false,
+  graphFolders: [], graphSubfolders: true,
   dragConversion: 'Alt', activeConversionProfile: 'default', conversionProfiles: defaultProfiles()
 };
 
@@ -49,6 +54,9 @@ export function loadSettings(saved: unknown): Settings {
     headingLinks: booleanValue(raw.headingLinks, DEFAULT_SETTINGS.headingLinks),
     bodyMathScroll: booleanValue(raw.bodyMathScroll, DEFAULT_SETTINGS.bodyMathScroll),
     suggestions: booleanValue(raw.suggestions, DEFAULT_SETTINGS.suggestions),
+    showReadingBookmark: booleanValue(raw.showReadingBookmark, DEFAULT_SETTINGS.showReadingBookmark),
+    graphFolders: cleanGraphFolders(raw.graphFolders),
+    graphSubfolders: booleanValue(raw.graphSubfolders, DEFAULT_SETTINGS.graphSubfolders),
     mobileSelectionActions: booleanValue(raw.mobileSelectionActions, DEFAULT_SETTINGS.mobileSelectionActions),
     penReadingMode: booleanValue(raw.penReadingMode, DEFAULT_SETTINGS.penReadingMode),
     buoySide: raw.buoySide === 'left' || raw.buoySide === 'right' ? raw.buoySide : DEFAULT_SETTINGS.buoySide,
